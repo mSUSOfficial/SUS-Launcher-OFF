@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{fs, io::Cursor, path::PathBuf};
 
 const MINECRAFT_VERSION_MANIFEST: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
@@ -165,20 +165,64 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
     download_to(&client, client_url, &jar_path).await
         .map_err(|e| format!("Nie udało się pobrać pliku gry: {e}"))?;
 
-    // Pobierz zwykłe artefakty bibliotek. Biblioteki natywne i ich reguły
-    // systemowe wymagają osobnego etapu ekstrakcji; nie udajemy, że są gotowe.
+    // Pobierz biblioteki i rozpakuj natywne pliki dla Windows x64.
+    let natives_dir = profile_dir.join("natives");
+    fs::create_dir_all(&natives_dir).map_err(|e| format!("Nie można utworzyć katalogu natives: {e}"))?;
     let mut libraries_downloaded = 0usize;
+    let mut natives_downloaded = 0usize;
     if let Some(libraries) = metadata.get("libraries").and_then(|v| v.as_array()) {
         for library in libraries {
-            let Some(artifact) = library.pointer("/downloads/artifact") else { continue };
-            let Some(url) = artifact.get("url").and_then(|v| v.as_str()) else { continue };
-            let Some(path) = artifact.get("path").and_then(|v| v.as_str()) else { continue };
-            if path.split('/').any(|part| part == "..") || path.starts_with('/') {
-                return Err("Metadane zawierają nieprawidłową ścieżkę biblioteki".into());
+            if !library_allowed_on_windows(library) { continue; }
+            if let Some(artifact) = library.pointer("/downloads/artifact") {
+                if let (Some(url), Some(path)) = (
+                    artifact.get("url").and_then(|v| v.as_str()),
+                    artifact.get("path").and_then(|v| v.as_str())
+                ) {
+                    if path.split('/').any(|part| part == "..") || path.starts_with('/') {
+                        return Err("Metadane zawierają nieprawidłową ścieżkę biblioteki".into());
+                    }
+                    download_to(&client, url, &libraries_dir.join(path)).await
+                        .map_err(|e| format!("Błąd pobierania biblioteki {path}: {e}"))?;
+                    libraries_downloaded += 1;
+                }
             }
-            download_to(&client, url, &libraries_dir.join(path)).await
-                .map_err(|e| format!("Błąd pobierania biblioteki {path}: {e}"))?;
-            libraries_downloaded += 1;
+
+            let native_key = library.pointer("/natives/windows").and_then(|v| v.as_str())
+                .map(|v| v.replace("${arch}", "64"));
+            if let Some(classifier_key) = native_key {
+                if let Some(native) = library.pointer("/downloads/classifiers")
+                    .and_then(|v| v.get(&classifier_key)) {
+                    if let (Some(url), Some(path)) = (
+                        native.get("url").and_then(|v| v.as_str()),
+                        native.get("path").and_then(|v| v.as_str())
+                    ) {
+                        if path.split('/').any(|part| part == "..") || path.starts_with('/') {
+                            return Err("Metadane zawierają nieprawidłową ścieżkę biblioteki natywnej".into());
+                        }
+                        let archive_path = libraries_dir.join(path);
+                        download_to(&client, url, &archive_path).await
+                            .map_err(|e| format!("Błąd pobierania biblioteki natywnej: {e}"))?;
+                        let archive = fs::read(&archive_path)
+                            .map_err(|e| format!("Nie można odczytać biblioteki natywnej: {e}"))?;
+                        let mut zip = zip::ZipArchive::new(Cursor::new(archive))
+                            .map_err(|e| format!("Nieprawidłowe archiwum natives: {e}"))?;
+                        for index in 0..zip.len() {
+                            let mut entry = zip.by_index(index)
+                                .map_err(|e| format!("Nie można odczytać pliku natives: {e}"))?;
+                            let Some(relative) = entry.enclosed_name().map(|p| p.to_path_buf()) else { continue };
+                            if relative.components().any(|c| matches!(c, std::path::Component::ParentDir)) { continue; }
+                            if relative.extension().and_then(|v| v.to_str()) == Some("dll") {
+                                let target = natives_dir.join(relative.file_name().unwrap_or_default());
+                                let mut output = fs::File::create(&target)
+                                    .map_err(|e| format!("Nie można zapisać natives: {e}"))?;
+                                std::io::copy(&mut entry, &mut output)
+                                    .map_err(|e| format!("Nie można rozpakować natives: {e}"))?;
+                                natives_downloaded += 1;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -229,7 +273,7 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
         .map_err(|e| format!("Nie można zapisać profilu: {e}"))?;
 
     Ok(format!(
-        "Pobrano klienta, {libraries_downloaded} bibliotek i {assets_downloaded} assetów. Profil zapisano w: {}. Uwaga: Java, biblioteki natywne i uruchamianie gry nie są jeszcze skonfigurowane.",
+        "Pobrano klienta, {libraries_downloaded} bibliotek, {natives_downloaded} plików natives i {assets_downloaded} assetów. Profil zapisano w: {}. Java i uruchamianie gry nie są jeszcze skonfigurowane.",
         profile_dir.display()
     ))
 }
@@ -244,6 +288,20 @@ async fn download_to(client: &reqwest::Client, url: &str, path: &std::path::Path
     let bytes = response.bytes().await.map_err(|e| format!("Błąd odczytu pobranych danych: {e}"))?;
     fs::write(path, bytes).map_err(|e| format!("Nie można zapisać pliku: {e}"))?;
     Ok(())
+}
+
+fn library_allowed_on_windows(library: &serde_json::Value) -> bool {
+    let Some(rules) = library.get("rules").and_then(|v| v.as_array()) else { return true };
+    let mut allowed = false;
+    for rule in rules {
+        let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("disallow");
+        let os_name = rule.pointer("/os/name").and_then(|v| v.as_str());
+        let os_matches = os_name.map(|name| name == "windows").unwrap_or(true);
+        if os_matches {
+            allowed = action == "allow";
+        }
+    }
+    allowed
 }
 
 fn safe_component(value: &str) -> Option<String> {
