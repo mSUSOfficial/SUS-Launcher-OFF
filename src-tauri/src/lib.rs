@@ -759,7 +759,7 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
             logging.pointer("/file/id").and_then(|v| v.as_str())
         ) {
             if !id.contains('/') && !id.contains('\\') && id != "." && id != ".." {
-                let logging_path = assets_root.join("log_configs").join(id);
+                let logging_path = assets_dir.join("log_configs").join(id);
                 download_to(&client, url, &logging_path).await
                     .map_err(|e| format!("Nie udało się pobrać konfiguracji logowania: {e}"))?;
             }
@@ -979,7 +979,7 @@ async fn launch_profile(profile_name: String, player_name: String, account_id: O
         ("${launcher_name}", "SUS Launcher".to_string()),
         ("${launcher_version}", env!("CARGO_PKG_VERSION").to_string()),
         ("${path}", metadata.pointer("/logging/client/file/id")
-            .map(|v| assets_dir.join("log_configs").join(v.as_str().unwrap_or("")).to_string_lossy().to_string())
+            .map(|v| assets_root.join("log_configs").join(v.as_str().unwrap_or("")).to_string_lossy().to_string())
             .unwrap_or_default()),
     ];
     if let Some(args) = metadata.pointer("/arguments/jvm").and_then(|v| v.as_array()) {
