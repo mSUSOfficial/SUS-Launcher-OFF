@@ -583,6 +583,132 @@ fn library_allowed_on_windows(library: &serde_json::Value) -> bool {
     allowed
 }
 
+
+fn find_profile_dir(profile_name: &str) -> Result<PathBuf, String> {
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    for entry in fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { return Ok(path); }
+            }
+        }
+    }
+    Err("Nie znaleziono wybranej instalacji".into())
+}
+
+fn offline_uuid(name: &str) -> String {
+    use md5::{Digest, Md5};
+    let mut hasher = Md5::new();
+    hasher.update(format!("OfflinePlayer:{name}").as_bytes());
+    let bytes = hasher.finalize();
+    let mut hex = String::new();
+    for b in bytes { hex.push_str(&format!("{b:02x}")); }
+    format!("{}-{}-{}-{}-{}",
+        &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
+}
+
+fn launch_arg_allowed(value: &serde_json::Value) -> bool {
+    if let Some(text) = value.as_str() { return !text.is_empty(); }
+    let rules = match value.get("rules").and_then(|v| v.as_array()) {
+        Some(rules) => rules,
+        None => return true,
+    };
+    let mut allowed = false;
+    for rule in rules {
+        let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("disallow");
+        let os = rule.pointer("/os/name").and_then(|v| v.as_str());
+        let os_ok = os.map(|v| v == "windows").unwrap_or(true);
+        if os_ok { allowed = action == "allow"; }
+    }
+    allowed
+}
+
+#[tauri::command]
+fn launch_profile(profile_name: String, player_name: String) -> Result<String, String> {
+    let nick = player_name.trim();
+    if nick.is_empty() || nick.len() > 16 || !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Nick musi mieć 1–16 znaków i zawierać tylko litery, cyfry lub _.".into());
+    }
+    let profile_dir = find_profile_dir(&profile_name)?;
+    let bytes = fs::read(profile_dir.join("profile.json")).map_err(|e| e.to_string())?;
+    let profile: InstalledProfile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if profile.loader != "Vanilla" {
+        return Err("Uruchamianie profili Forge nie jest jeszcze obsługiwane. Najpierw uruchamiamy stabilnie Vanilla.".into());
+    }
+    let version_dir = profile_dir.join("versions").join(&profile.version);
+    let metadata_path = version_dir.join(format!("{}.json", profile.version));
+    let metadata_bytes = fs::read(&metadata_path).map_err(|_| "Brakuje metadanych wersji. Usuń profil i zainstaluj go ponownie.".to_string())?;
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes).map_err(|e| format!("Nieprawidłowe metadane Minecrafta: {e}"))?;
+    let java = detect_java().executable.ok_or("Nie wykryto Javy. Zainstaluj odpowiednią wersję Javy i spróbuj ponownie.")?;
+    let main_class = metadata.get("mainClass").and_then(|v| v.as_str()).ok_or("Metadane nie zawierają mainClass")?;
+    let libraries_dir = profile_dir.join("libraries");
+    let mut classpath = Vec::new();
+    if let Some(libraries) = metadata.get("libraries").and_then(|v| v.as_array()) {
+        for lib in libraries {
+            if !library_allowed_on_windows(lib) { continue; }
+            if let Some(path) = lib.pointer("/downloads/artifact/path").and_then(|v| v.as_str()) {
+                if !path.split('/').any(|p| p == "..") {
+                    let full = libraries_dir.join(path);
+                    if full.is_file() { classpath.push(full.to_string_lossy().to_string()); }
+                }
+            }
+        }
+    }
+    let client_jar = PathBuf::from(&profile.client_jar);
+    if !client_jar.is_file() { return Err("Brakuje pliku klienta Minecrafta.".into()); }
+    classpath.push(client_jar.to_string_lossy().to_string());
+    let cp = classpath.join(";");
+    let assets_root = profile_dir.join("assets");
+    let asset_index = metadata.pointer("/assetIndex/id").and_then(|v| v.as_str()).unwrap_or(&profile.version);
+    let uuid = offline_uuid(nick);
+    let mut command = Command::new(java);
+    command.current_dir(&profile_dir)
+        .arg("-Xmx2G")
+        .arg(format!("-Djava.library.path={}", profile_dir.join("natives").display()))
+        .arg("-cp").arg(cp)
+        .arg(main_class);
+
+    let substitutions = [
+        ("${auth_player_name}", nick.to_string()),
+        ("${version_name}", profile.version.clone()),
+        ("${game_directory}", profile_dir.to_string_lossy().to_string()),
+        ("${assets_root}", assets_root.to_string_lossy().to_string()),
+        ("${assets_index_name}", asset_index.to_string()),
+        ("${auth_uuid}", uuid),
+        ("${auth_access_token}", "0".to_string()),
+        ("${user_type}", "legacy".to_string()),
+        ("${version_type}", "release".to_string()),
+        ("${user_properties}", "{}".to_string()),
+    ];
+    if let Some(args) = metadata.pointer("/arguments/game").and_then(|v| v.as_array()) {
+        for arg in args {
+            if !launch_arg_allowed(arg) { continue; }
+            let values: Vec<String> = if let Some(s) = arg.as_str() {
+                vec![s.to_string()]
+            } else if let Some(arr) = arg.get("value").and_then(|v| v.as_array()) {
+                arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+            } else if let Some(s) = arg.get("value").and_then(|v| v.as_str()) {
+                vec![s.to_string()]
+            } else { Vec::new() };
+            for mut value in values {
+                for (key, replacement) in &substitutions { value = value.replace(key, replacement); }
+                command.arg(value);
+            }
+        }
+    } else if let Some(args) = metadata.get("minecraftArguments").and_then(|v| v.as_str()) {
+        for mut value in args.split_whitespace().map(str::to_string) {
+            for (key, replacement) in &substitutions { value = value.replace(key, replacement); }
+            command.arg(value);
+        }
+    } else {
+        return Err("Nieobsługiwany format argumentów tej wersji Minecrafta.".into());
+    }
+    let child = command.spawn().map_err(|e| format!("Nie udało się uruchomić Minecrafta: {e}"))?;
+    Ok(format!("Uruchomiono Minecraft {} jako {} (tryb offline, PID {}). Logowanie Microsoft nie jest jeszcze dostępne.", profile.version, nick, child.id()))
+}
+
 fn safe_component(value: &str) -> Option<String> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
@@ -612,6 +738,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             detect_java,
+            launch_profile,
             import_addon,
             get_profile_addons,
             remove_profile_addon,
