@@ -129,7 +129,8 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
         return Err("Instalacja o takiej nazwie już istnieje. Wybierz inną nazwę.".into());
     }
 
-    let client = reqwest::Client::new();
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build()
+        .map_err(|e| format!("Nie można uruchomić klienta pobierania: {e}"))?;
     let manifest = client.get(MINECRAFT_VERSION_MANIFEST).send().await
         .map_err(|e| format!("Nie udało się pobrać manifestu Mojang: {e}"))?
         .error_for_status().map_err(|e| format!("Błąd serwera Mojang: {e}"))?
@@ -140,32 +141,80 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
         .find(|v| v.id == safe_version)
         .ok_or("Nie znaleziono takiej wersji w oficjalnym manifeście Mojang")?;
 
-    let details = client.get(&version.url).send().await
-        .map_err(|e| format!("Nie udało się pobrać danych wersji: {e}"))?
-        .error_for_status().map_err(|e| format!("Błąd serwera Mojang: {e}"))?
-        .json::<VersionDetails>().await
-        .map_err(|e| format!("Nie udało się odczytać danych wersji: {e}"))?;
-
-    let version_dir = profile_dir.join("versions").join(&safe_version);
-    fs::create_dir_all(&version_dir).map_err(|e| format!("Nie można utworzyć katalogu instalacji: {e}"))?;
-
-    let metadata_path = version_dir.join(format!("{safe_version}.json"));
     let metadata_response = client.get(&version.url).send().await
         .map_err(|e| format!("Nie udało się pobrać metadanych wersji: {e}"))?
         .error_for_status().map_err(|e| format!("Błąd serwera Mojang: {e}"))?;
     let metadata_bytes = metadata_response.bytes().await
         .map_err(|e| format!("Nie udało się pobrać metadanych: {e}"))?;
-    fs::write(&metadata_path, &metadata_bytes)
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes)
+        .map_err(|e| format!("Nieprawidłowe metadane wersji: {e}"))?;
+
+    let version_dir = profile_dir.join("versions").join(&safe_version);
+    let libraries_dir = profile_dir.join("libraries");
+    let assets_dir = profile_dir.join("assets");
+    fs::create_dir_all(&version_dir).map_err(|e| format!("Nie można utworzyć katalogu wersji: {e}"))?;
+    fs::create_dir_all(&libraries_dir).map_err(|e| format!("Nie można utworzyć katalogu bibliotek: {e}"))?;
+    fs::create_dir_all(assets_dir.join("objects")).map_err(|e| format!("Nie można utworzyć katalogu assetów: {e}"))?;
+
+    fs::write(version_dir.join(format!("{safe_version}.json")), &metadata_bytes)
         .map_err(|e| format!("Nie można zapisać metadanych wersji: {e}"))?;
 
+    let client_url = metadata.pointer("/downloads/client/url").and_then(|v| v.as_str())
+        .ok_or("Ta wersja nie udostępnia pliku klienta do pobrania")?;
     let jar_path = version_dir.join(format!("{safe_version}.jar"));
-    let jar_response = client.get(&details.downloads.client.url).send().await
-        .map_err(|e| format!("Nie udało się pobrać pliku gry: {e}"))?
-        .error_for_status().map_err(|e| format!("Błąd pobierania pliku gry: {e}"))?;
-    let jar_bytes = jar_response.bytes().await
+    download_to(&client, client_url, &jar_path).await
         .map_err(|e| format!("Nie udało się pobrać pliku gry: {e}"))?;
-    fs::write(&jar_path, &jar_bytes)
-        .map_err(|e| format!("Nie można zapisać pliku gry: {e}"))?;
+
+    // Pobierz zwykłe artefakty bibliotek. Biblioteki natywne i ich reguły
+    // systemowe wymagają osobnego etapu ekstrakcji; nie udajemy, że są gotowe.
+    let mut libraries_downloaded = 0usize;
+    if let Some(libraries) = metadata.get("libraries").and_then(|v| v.as_array()) {
+        for library in libraries {
+            let Some(artifact) = library.pointer("/downloads/artifact") else { continue };
+            let Some(url) = artifact.get("url").and_then(|v| v.as_str()) else { continue };
+            let Some(path) = artifact.get("path").and_then(|v| v.as_str()) else { continue };
+            if path.split('/').any(|part| part == "..") || path.starts_with('/') {
+                return Err("Metadane zawierają nieprawidłową ścieżkę biblioteki".into());
+            }
+            download_to(&client, url, &libraries_dir.join(path)).await
+                .map_err(|e| format!("Błąd pobierania biblioteki {path}: {e}"))?;
+            libraries_downloaded += 1;
+        }
+    }
+
+    // Pobierz indeks assetów i wszystkie obiekty wskazane przez indeks.
+    let mut assets_downloaded = 0usize;
+    if let Some(asset_index) = metadata.get("assetIndex") {
+        let index_url = asset_index.get("url").and_then(|v| v.as_str())
+            .ok_or("Metadane nie zawierają adresu indeksu assetów")?;
+        let index_id = asset_index.get("id").and_then(|v| v.as_str())
+            .ok_or("Metadane nie zawierają identyfikatora indeksu assetów")?;
+        let index_bytes = client.get(index_url).send().await
+            .map_err(|e| format!("Nie udało się pobrać indeksu assetów: {e}"))?
+            .error_for_status().map_err(|e| format!("Błąd indeksu assetów: {e}"))?
+            .bytes().await.map_err(|e| format!("Nie udało się odczytać indeksu assetów: {e}"))?;
+        let index: serde_json::Value = serde_json::from_slice(&index_bytes)
+            .map_err(|e| format!("Nieprawidłowy indeks assetów: {e}"))?;
+        fs::create_dir_all(assets_dir.join("indexes"))
+            .map_err(|e| format!("Nie można utworzyć katalogu indeksów: {e}"))?;
+        fs::write(assets_dir.join("indexes").join(format!("{index_id}.json")), &index_bytes)
+            .map_err(|e| format!("Nie można zapisać indeksu assetów: {e}"))?;
+
+        if let Some(objects) = index.get("objects").and_then(|v| v.as_object()) {
+            for object in objects.values() {
+                let Some(hash) = object.get("hash").and_then(|v| v.as_str()) else { continue };
+                if hash.len() < 2 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("Indeks assetów zawiera nieprawidłowy hash".into());
+                }
+                let object_path = assets_dir.join("objects").join(&hash[..2]).join(hash);
+                if object_path.exists() { continue; }
+                let object_url = format!("https://resources.download.minecraft.net/{}/{}", &hash[..2], hash);
+                download_to(&client, &object_url, &object_path).await
+                    .map_err(|e| format!("Błąd pobierania assetu {hash}: {e}"))?;
+                assets_downloaded += 1;
+            }
+        }
+    }
 
     let profile = InstalledProfile {
         name: clean_name.to_string(),
@@ -179,7 +228,22 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
     fs::write(profile_dir.join("profile.json"), profile_json)
         .map_err(|e| format!("Nie można zapisać profilu: {e}"))?;
 
-    Ok(format!("Pobrano plik klienta i metadane. Profil zapisano w: {}", profile_dir.display()))
+    Ok(format!(
+        "Pobrano klienta, {libraries_downloaded} bibliotek i {assets_downloaded} assetów. Profil zapisano w: {}. Uwaga: Java, biblioteki natywne i uruchamianie gry nie są jeszcze skonfigurowane.",
+        profile_dir.display()
+    ))
+}
+
+async fn download_to(client: &reqwest::Client, url: &str, path: &std::path::Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Nie można utworzyć katalogu: {e}"))?;
+    }
+    let response = client.get(url).send().await
+        .map_err(|e| format!("Błąd połączenia: {e}"))?
+        .error_for_status().map_err(|e| format!("Błąd HTTP: {e}"))?;
+    let bytes = response.bytes().await.map_err(|e| format!("Błąd odczytu pobranych danych: {e}"))?;
+    fs::write(path, bytes).map_err(|e| format!("Nie można zapisać pliku: {e}"))?;
+    Ok(())
 }
 
 fn safe_component(value: &str) -> Option<String> {
