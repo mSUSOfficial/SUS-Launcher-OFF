@@ -3,8 +3,9 @@ use std::{fs, io::Cursor, path::PathBuf, process::Command};
 
  
 const MICROSOFT_CLIENT_ID: &str = "00000000402b5328";
-const MICROSOFT_DEVICE_CODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
-const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+const MICROSOFT_DEVICE_CODE_URL: &str = "https://login.live.com/oauth20_connect.srf";
+const MICROSOFT_TOKEN_URL: &str = "https://login.live.com/oauth20_token.srf";
+const MICROSOFT_SCOPE: &str = "service::user.auth.xboxlive.com::MBI_SSL";
 
 #[derive(Serialize, Deserialize, Clone)]
 struct MinecraftAccount {
@@ -58,7 +59,7 @@ async fn refresh_minecraft_session(account_id: &str) -> Result<MinecraftSession,
         ("client_id", MICROSOFT_CLIENT_ID),
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token.as_str()),
-        ("scope", "XboxLive.signin offline_access"),
+        ("scope", MICROSOFT_SCOPE),
     ]).send().await.map_err(|e| format!("Odświeżanie konta Microsoft nie powiodło się: {e}"))?;
     let token_status = token_response.status();
     let token: serde_json::Value = token_response.json().await.map_err(|e| e.to_string())?;
@@ -69,7 +70,7 @@ async fn refresh_minecraft_session(account_id: &str) -> Result<MinecraftSession,
     if let Some(rotated) = token["refresh_token"].as_str() { let _ = entry.set_password(rotated); }
 
     let xbl_body = serde_json::json!({
-        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("d={microsoft_access}") },
+        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("t={microsoft_access}") },
         "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"
     });
     let xbl: serde_json::Value = client.post("https://user.auth.xboxlive.com/user/authenticate")
@@ -107,7 +108,7 @@ async fn refresh_minecraft_session(account_id: &str) -> Result<MinecraftSession,
 async fn begin_microsoft_login() -> Result<DeviceLogin, String> {
     let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
     let response = client.post(MICROSOFT_DEVICE_CODE_URL)
-        .form(&[("client_id", MICROSOFT_CLIENT_ID), ("scope", "XboxLive.signin offline_access")])
+        .form(&[("client_id", MICROSOFT_CLIENT_ID), ("scope", MICROSOFT_SCOPE), ("response_type", "device_code")])
         .send().await.map_err(|e| format!("Nie udało się rozpocząć logowania Microsoft: {e}"))?
         .error_for_status().map_err(|e| format!("Microsoft odrzucił logowanie: {e}"))?;
     let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
@@ -152,7 +153,7 @@ async fn finish_microsoft_login(device_code: String, interval: u64, expires_in: 
     }
 
     let xbl_body = serde_json::json!({
-        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("d={microsoft_access}") },
+        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("t={microsoft_access}") },
         "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"
     });
     let xbl: serde_json::Value = client.post("https://user.auth.xboxlive.com/user/authenticate")
