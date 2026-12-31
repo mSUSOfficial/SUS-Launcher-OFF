@@ -49,7 +49,14 @@ fn get_minecraft_accounts() -> Result<Vec<MinecraftAccount>, String> { read_acco
 
 #[tauri::command]
 fn open_verification_url(url: String) -> Result<(), String> {
-    if url != "https://microsoft.com/devicelogin" && url != "https://www.microsoft.com/devicelogin" && url != "https://login.live.com/oauth20_authorize.srf" {
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|_| "Nieprawidłowy adres strony logowania Microsoft.".to_string())?;
+    let host = parsed.host_str().unwrap_or("");
+    let path = parsed.path();
+    let allowed = (host == "microsoft.com" || host == "www.microsoft.com")
+        && path == "/devicelogin"
+        || host == "login.live.com" && path == "/oauth20_authorize.srf";
+    if parsed.scheme() != "https" || !allowed {
         return Err("Nieprawidłowy adres strony logowania Microsoft.".into());
     }
     Command::new("cmd")
