@@ -153,6 +153,10 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
     let libraries_dir = profile_dir.join("libraries");
     let assets_dir = profile_dir.join("assets");
     fs::create_dir_all(&version_dir).map_err(|e| format!("Nie można utworzyć katalogu wersji: {e}"))?;
+    for folder in ["mods", "resourcepacks", "shaderpacks", "saves", "screenshots"] {
+        fs::create_dir_all(profile_dir.join(folder))
+            .map_err(|e| format!("Nie można utworzyć katalogu {folder}: {e}"))?;
+    }
     fs::create_dir_all(&libraries_dir).map_err(|e| format!("Nie można utworzyć katalogu bibliotek: {e}"))?;
     fs::create_dir_all(assets_dir.join("objects")).map_err(|e| format!("Nie można utworzyć katalogu assetów: {e}"))?;
 
@@ -297,7 +301,10 @@ fn library_allowed_on_windows(library: &serde_json::Value) -> bool {
         let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("disallow");
         let os_name = rule.pointer("/os/name").and_then(|v| v.as_str());
         let os_matches = os_name.map(|name| name == "windows").unwrap_or(true);
-        if os_matches {
+        let arch_matches = rule.pointer("/os/arch").and_then(|v| v.as_str())
+            .map(|arch| arch == std::env::consts::ARCH || (arch == "x86" && std::env::consts::ARCH == "x86"))
+            .unwrap_or(true);
+        if os_matches && arch_matches {
             allowed = action == "allow";
         }
     }
