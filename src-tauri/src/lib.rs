@@ -714,7 +714,10 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
             if let Some(path) = lib.pointer("/downloads/artifact/path").and_then(|v| v.as_str()) {
                 if !path.split('/').any(|p| p == "..") {
                     let full = libraries_dir.join(path);
-                    if full.is_file() { classpath.push(full.to_string_lossy().to_string()); }
+                    if !full.is_file() {
+                        return Err(format!("Brakuje biblioteki wymaganej przez Minecraft/Forge: {path}. Spróbuj ponownie zainstalować profil."));
+                    }
+                    classpath.push(full.to_string_lossy().to_string());
                 }
             }
         }
