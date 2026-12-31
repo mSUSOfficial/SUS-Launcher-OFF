@@ -1,6 +1,162 @@
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Cursor, path::PathBuf, process::Command};
 
+ 
+const MICROSOFT_CLIENT_ID: &str = "00000000402b5328";
+const MICROSOFT_DEVICE_CODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
+const MICROSOFT_TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+
+#[derive(Serialize, Deserialize, Clone)]
+struct MinecraftAccount {
+    id: String,
+    username: String,
+    uuid: String,
+}
+
+#[derive(Serialize)]
+struct DeviceLogin {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    message: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+fn accounts_file() -> Result<PathBuf, String> {
+    let path = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("accounts.json");
+    if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+    Ok(path)
+}
+
+fn read_accounts() -> Result<Vec<MinecraftAccount>, String> {
+    let path = accounts_file()?;
+    if !path.exists() { return Ok(Vec::new()); }
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("Nie można odczytać listy kont: {e}"))
+}
+
+fn save_accounts(accounts: &[MinecraftAccount]) -> Result<(), String> {
+    let path = accounts_file()?;
+    let bytes = serde_json::to_vec_pretty(accounts).map_err(|e| e.to_string())?;
+    fs::write(path, bytes).map_err(|e| format!("Nie można zapisać listy kont: {e}"))
+}
+
+#[tauri::command]
+fn get_minecraft_accounts() -> Result<Vec<MinecraftAccount>, String> { read_accounts() }
+
+#[tauri::command]
+async fn begin_microsoft_login() -> Result<DeviceLogin, String> {
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
+    let response = client.post(MICROSOFT_DEVICE_CODE_URL)
+        .form(&[("client_id", MICROSOFT_CLIENT_ID), ("scope", "XboxLive.signin offline_access")])
+        .send().await.map_err(|e| format!("Nie udało się rozpocząć logowania Microsoft: {e}"))?
+        .error_for_status().map_err(|e| format!("Microsoft odrzucił logowanie: {e}"))?;
+    let value: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+    Ok(DeviceLogin {
+        device_code: value["device_code"].as_str().ok_or("Brak device_code")?.to_string(),
+        user_code: value["user_code"].as_str().ok_or("Brak kodu logowania")?.to_string(),
+        verification_uri: value["verification_uri"].as_str().unwrap_or("https://microsoft.com/devicelogin").to_string(),
+        message: value["message"].as_str().unwrap_or("Otwórz stronę logowania Microsoft i wpisz kod.").to_string(),
+        expires_in: value["expires_in"].as_u64().unwrap_or(900),
+        interval: value["interval"].as_u64().unwrap_or(5),
+    })
+}
+
+#[tauri::command]
+async fn finish_microsoft_login(device_code: String, interval: u64, expires_in: u64) -> Result<MinecraftAccount, String> {
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
+    let started = std::time::Instant::now();
+    let mut refresh_token = String::new();
+    let mut microsoft_access = String::new();
+    loop {
+        if started.elapsed().as_secs() > expires_in { return Err("Kod logowania wygasł. Rozpocznij logowanie ponownie.".into()); }
+        tokio::time::sleep(std::time::Duration::from_secs(interval.max(2))).await;
+        let response = client.post(MICROSOFT_TOKEN_URL)
+            .form(&[
+                ("client_id", MICROSOFT_CLIENT_ID),
+                ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ("device_code", device_code.as_str()),
+            ]).send().await.map_err(|e| format!("Błąd połączenia z Microsoft: {e}"))?;
+        let body: serde_json::Value = response.json().await.map_err(|e| e.to_string())?;
+        if let Some(token) = body["access_token"].as_str() {
+            microsoft_access = token.to_string();
+            refresh_token = body["refresh_token"].as_str().unwrap_or("").to_string();
+            break;
+        }
+        match body["error"].as_str().unwrap_or("") {
+            "authorization_pending" => continue,
+            "slow_down" => tokio::time::sleep(std::time::Duration::from_secs(5)).await,
+            "authorization_declined" => return Err("Logowanie zostało anulowane.".into()),
+            "expired_token" => return Err("Kod logowania wygasł. Rozpocznij ponownie.".into()),
+            other => return Err(format!("Logowanie Microsoft nie powiodło się: {other} — {}", body["error_description"].as_str().unwrap_or(""))),
+        }
+    }
+
+    let xbl_body = serde_json::json!({
+        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("d={microsoft_access}") },
+        "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"
+    });
+    let xbl: serde_json::Value = client.post("https://user.auth.xboxlive.com/user/authenticate")
+        .json(&xbl_body).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| format!("Xbox Live: {e}"))?.json().await.map_err(|e| e.to_string())?;
+    let xbl_token = xbl["Token"].as_str().ok_or("Xbox Live nie zwrócił tokenu")?;
+    let user_hash = xbl.pointer("/DisplayClaims/xui/0/uhs").and_then(|v| v.as_str()).ok_or("Xbox Live nie zwrócił identyfikatora użytkownika")?;
+
+    let xsts_body = serde_json::json!({
+        "Properties": { "SandboxId": "RETAIL", "UserTokens": [xbl_token] },
+        "RelyingParty": "rp://api.minecraftservices.com/", "TokenType": "JWT"
+    });
+    let xsts_response = client.post("https://xsts.auth.xboxlive.com/xsts/authorize")
+        .json(&xsts_body).send().await.map_err(|e| e.to_string())?;
+    let xsts: serde_json::Value = xsts_response.json().await.map_err(|e| e.to_string())?;
+    if !xsts_response.status().is_success() {
+        let code = xsts["XErr"].as_u64().unwrap_or(0);
+        return Err(format!("Xbox nie zezwolił na logowanie (kod {code}). Sprawdź ustawienia konta Xbox i ograniczenia rodzinne."));
+    }
+    let xsts_token = xsts["Token"].as_str().ok_or("Brak tokenu XSTS")?;
+    let mc_body = serde_json::json!({ "identityToken": format!("XBL3.0 x={user_hash};{xsts_token}") });
+    let mc: serde_json::Value = client.post("https://api.minecraftservices.com/authentication/login_with_xbox")
+        .json(&mc_body).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| format!("Logowanie Minecraft: {e}"))?.json().await.map_err(|e| e.to_string())?;
+    let mc_token = mc["access_token"].as_str().ok_or("Minecraft nie zwrócił tokenu")?;
+    let ownership = client.get("https://api.minecraftservices.com/entitlements/mcstore")
+        .bearer_auth(mc_token).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|_| "To konto Microsoft nie ma uprawnień do Minecraft: Java Edition.".to_string())?
+        .json::<serde_json::Value>().await.map_err(|e| e.to_string())?;
+    let _ = ownership;
+    let profile: serde_json::Value = client.get("https://api.minecraftservices.com/minecraft/profile")
+        .bearer_auth(mc_token).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|_| "Konto nie ma dostępnego profilu Minecraft Java Edition.".to_string())?
+        .json().await.map_err(|e| e.to_string())?;
+    let account = MinecraftAccount {
+        id: profile["id"].as_str().ok_or("Brak UUID profilu Minecraft")?.to_string(),
+        username: profile["name"].as_str().ok_or("Brak nazwy profilu Minecraft")?.to_string(),
+        uuid: profile["id"].as_str().ok_or("Brak UUID profilu Minecraft")?.to_string(),
+    };
+
+    // Refresh tokens are stored in Windows Credential Manager, not in the JSON account list.
+    let entry = keyring::Entry::new("SUS Launcher Microsoft", &account.id).map_err(|e| format!("Nie można utworzyć bezpiecznego wpisu konta: {e}"))?;
+    entry.set_password(&refresh_token).map_err(|e| format!("Nie można bezpiecznie zapisać sesji konta: {e}"))?;
+    let mut accounts = read_accounts()?;
+    accounts.retain(|a| a.id != account.id);
+    accounts.push(account.clone());
+    save_accounts(&accounts)?;
+    Ok(account)
+}
+
+#[tauri::command]
+fn remove_minecraft_account(account_id: String) -> Result<String, String> {
+    let mut accounts = read_accounts()?;
+    let before = accounts.len();
+    accounts.retain(|a| a.id != account_id);
+    if accounts.len() == before { return Err("Nie znaleziono takiego konta.".into()); }
+    if let Ok(entry) = keyring::Entry::new("SUS Launcher Microsoft", &account_id) { let _ = entry.delete_credential(); }
+    save_accounts(&accounts)?;
+    Ok("Usunięto konto z launchera.".into())
+}
+
 const MINECRAFT_VERSION_MANIFEST: &str =
     "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
@@ -834,6 +990,10 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            get_minecraft_accounts,
+            begin_microsoft_login,
+            finish_microsoft_login,
+            remove_minecraft_account,
             detect_java,
             launch_profile,
             import_addon,
