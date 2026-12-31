@@ -28,7 +28,13 @@ export default function App() {
   const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null,version:null});
 
   useEffect(() => {
+    const saved = localStorage.getItem("sus-launcher-accent");
+    if (saved && /^#[0-9a-fA-F]{6}$/.test(saved)) setAccent(saved);
+  }, []);
+
+  useEffect(() => {
     document.documentElement.style.setProperty("--accent", accent);
+    localStorage.setItem("sus-launcher-accent", accent);
   }, [accent]);
 
   useEffect(() => {
