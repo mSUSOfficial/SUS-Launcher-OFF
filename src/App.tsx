@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Blocks, Boxes, Download, FolderOpen, Gamepad2, HardDrive,
   Palette, Plus, Settings, SlidersHorizontal, Sparkles, Wrench
@@ -23,6 +24,8 @@ export default function App() {
   const [versionSearch, setVersionSearch] = useState("");
   const [profileName, setProfileName] = useState("Moja instalacja");
   const [playerName, setPlayerName] = useState("Player");
+  const [addonType, setAddonType] = useState("mods");
+  const [selectedProfile, setSelectedProfile] = useState("");
   const [installingVersion, setInstallingVersion] = useState("");
   const [installMessage, setInstallMessage] = useState("");
   const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null,version:null});
@@ -108,6 +111,17 @@ export default function App() {
     }
   };
 
+  const importAddon = async () => {
+    if (!selectedProfile) { setInstallMessage("Najpierw utwórz instalację Minecrafta."); return; }
+    const filters = addonType === "mods" ? [{ name: "Pliki modów JAR", extensions: ["jar"] }] : [{ name: "Paczki ZIP", extensions: ["zip"] }];
+    const selected = await open({ multiple: false, filters });
+    if (!selected || Array.isArray(selected)) return;
+    try {
+      const result = await invoke<string>("import_addon", { profileName: selectedProfile, addonType, sourcePath: selected });
+      setInstallMessage(result);
+    } catch (error) { setInstallMessage(String(error)); }
+  };
+
   const addInstance = () => {
     // Nie twórz fałszywego profilu — przejdź do oficjalnej listy wersji.
     setPage("instances");
@@ -150,7 +164,7 @@ export default function App() {
 
       {page === "instances" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">BIBLIOTEKA GRY</div><h1>Instalacje</h1><p>Zarządzaj osobnymi profilami Minecrafta.</p></div><button className="primary-button" onClick={addInstance}><Plus size={17}/> Nowa instalacja</button></div><div className="instance-list">{instances.map(instance => <div key={instance.id} style={{display:"flex",gap:10,alignItems:"center"}}><div style={{flex:1,minWidth:0}}><InstanceCard instance={instance} onClick={() => undefined}/></div><button className="primary-button" onClick={()=>launchInstance(instance.name)}>Uruchom</button></div>)}</div><div className="notice"><Wrench size={18}/><span>Wersje pochodzą z oficjalnego manifestu Mojang. Instalacja pobiera klienta, biblioteki, pliki natives i assety. Uruchamianie gry oraz Java są kolejnym etapem.</span></div><div className="settings-card" style={{marginTop:24}}><div className="section-heading"><div><h2>Oficjalne wersje Minecrafta</h2><p>Wersje release i snapshot z serwerów Mojang.</p></div><button className="text-button" onClick={loadMinecraftVersions}>Odśwież ↻</button></div><input value={versionSearch} onChange={e=>setVersionSearch(e.target.value)} placeholder="Szukaj wersji, np. 1.20.1" style={{width:"100%",padding:12,margin:"12px 0",borderRadius:8,border:"1px solid var(--border, #333)",background:"var(--panel, #171717)",color:"inherit"}}/><input value={profileName} onChange={e=>setProfileName(e.target.value)} placeholder="Nazwa nowej instalacji" maxLength={48} style={{width:"100%",padding:12,margin:"0 0 12px",borderRadius:8,border:"1px solid var(--border, #333)",background:"var(--panel, #171717)",color:"inherit"}}/><input value={playerName} onChange={e=>setPlayerName(e.target.value)} placeholder="Nick gracza (tryb offline)" maxLength={16} style={{width:"100%",padding:12,margin:"0 0 12px",borderRadius:8,border:"1px solid var(--border, #333)",background:"var(--panel, #171717)",color:"inherit"}}/>{installMessage && <p style={{color:installMessage.startsWith("Pobrano")?"#39c78a":"#e34b55",fontSize:12,overflowWrap:"anywhere"}}>{installMessage}</p>}{versionsLoading && <p>Pobieranie listy wersji...</p>}{versionsError && <p style={{color:"#e34b55"}}>{versionsError}</p>}{!versionsLoading && !versionsError && <div style={{maxHeight:360,overflowY:"auto",display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(210px,1fr))",gap:8}}>{minecraftVersions.filter(v=>v.id.toLowerCase().includes(versionSearch.toLowerCase())).map(v=><div key={v.id} style={{padding:10,border:"1px solid var(--border, #333)",borderRadius:8,display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}}><div><b>{v.id}</b><small style={{display:"block",color:"#9297a5",marginTop:4}}>{v.kind==="release"?"Release":v.kind==="snapshot"?"Snapshot":v.kind}</small></div><button className="text-button" disabled={!!installingVersion || !profileName.trim()} onClick={()=>installVersion(v.id)}>{installingVersion===v.id?"Pobieranie…":"Pobierz"}</button></div>)}</div>}<p style={{fontSize:10,color:"#9297a5",marginTop:12}}>Pobieranie obejmuje klienta, biblioteki, pliki natives i assety. Uruchamianie działa w trybie offline po wykryciu zgodnej Javy. Logowanie Microsoft i automatyczna instalacja Javy są kolejnym etapem.</p></div></section>}
 
-      {page === "mods" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">ZAWARTOŚĆ GRY</div><h1>Mody i dodatki</h1><p>Docelowo tutaj wybierzesz instalację i zarządzisz jej zawartością.</p></div></div><div className="feature-grid">{[["Mody","Instaluj i aktualizuj mody","package"],["Shadery","Zarządzaj shaderpackami","sparkles"],["Resource packi","Dodawaj paczki tekstur","image"]].map(([title,desc])=><div className="feature-card" key={title}><div className="feature-icon"><Blocks size={22}/></div><h3>{title}</h3><p>{desc}</p><span className="coming">W PLANIE</span></div>)}</div></section>}
+      {page === "mods" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">ZAWARTOŚĆ GRY</div><h1>Mody i dodatki</h1><p>Dodawaj pliki bezpośrednio do wybranej instalacji.</p></div></div><div className="settings-card"><h3>Importuj dodatek</h3><label className="setting-row"><span>Instalacja</span><select value={selectedProfile} onChange={e=>setSelectedProfile(e.target.value)}><option value="">Wybierz instalację</option>{instances.map(i=><option key={i.id} value={i.name}>{i.name} — {i.version}</option>)}</select></label><label className="setting-row"><span>Typ dodatku</span><select value={addonType} onChange={e=>setAddonType(e.target.value)}><option value="mods">Mod (.jar)</option><option value="shaderpacks">Shaderpack (.zip)</option><option value="resourcepacks">Resource pack (.zip)</option></select></label><button className="primary-button" onClick={importAddon}><FolderOpen size={17}/> Wybierz plik i dodaj</button><p style={{fontSize:12,color:"#9297a5",marginTop:12}}>Mody wymagają odpowiedniego loadera (np. Fabric/Forge). Obecnie instalacje są vanilla, więc same pliki modów nie uruchomią się bez loadera.</p>{installMessage && <p style={{marginTop:12}}>{installMessage}</p>}</div></section>}
 
       {page === "appearance" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">PERSONALIZACJA</div><h1>Wygląd</h1><p>Wybierz kolor akcentu launchera.</p></div></div><div className="settings-card"><h3>Kolor motywu</h3><p>Zmiana koloru aktualizuje elementy interfejsu.</p><div className="swatches">{["#5687f5","#e34b55","#9b6cf6","#20ad83","#e5a13b","#e879b9"].map(color=><button key={color} className={`swatch ${accent===color?"selected":""}`} style={{background:color}} onClick={()=>setAccent(color)} aria-label={`Kolor ${color}`}/>)}</div><label className="color-input">Własny kolor HEX <input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/><code>{accent.toUpperCase()}</code></label></div></section>}
 
