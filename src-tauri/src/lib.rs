@@ -100,6 +100,52 @@ fn detect_java() -> JavaStatus {
     JavaStatus { found: false, executable: None, source: None, version: None }
 }
 
+
+#[tauri::command]
+fn import_addon(profile_name: String, addon_type: String, source_path: String) -> Result<String, String> {
+    let folder = match addon_type.as_str() {
+        "mods" => "mods",
+        "shaderpacks" => "shaderpacks",
+        "resourcepacks" => "resourcepacks",
+        _ => return Err("Nieprawidłowy typ dodatku".into()),
+    };
+    let source = PathBuf::from(&source_path);
+    if !source.is_file() { return Err("Wybrany plik nie istnieje".into()); }
+    let extension = source.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase();
+    let valid = match folder {
+        "mods" => extension == "jar",
+        "shaderpacks" | "resourcepacks" => extension == "zip",
+        _ => false,
+    };
+    if !valid {
+        return Err(match folder {
+            "mods" => "Mody muszą być plikami .jar".into(),
+            "shaderpacks" | "resourcepacks" => "Paczki muszą być plikami .zip".into(),
+            _ => "Nieobsługiwany format".into(),
+        });
+    }
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    let mut target_profile = None;
+    for entry in fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { target_profile = Some(path); break; }
+            }
+        }
+    }
+    let target_profile = target_profile.ok_or("Nie znaleziono wybranej instalacji")?;
+    let file_name = source.file_name().ok_or("Nieprawidłowa nazwa pliku")?;
+    let target_dir = target_profile.join(folder);
+    fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    let target = target_dir.join(file_name);
+    if target.exists() { return Err("Ten plik jest już dodany do instalacji".into()); }
+    fs::copy(&source, &target).map_err(|e| format!("Nie udało się skopiować pliku: {e}"))?;
+    Ok(format!("Dodano {} do instalacji „{}”.", file_name.to_string_lossy(), profile_name))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
@@ -389,6 +435,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             detect_java,
+            launch_profile,
+            import_addon,
             get_instances_dir,
             get_installed_profiles,
             get_minecraft_versions,
