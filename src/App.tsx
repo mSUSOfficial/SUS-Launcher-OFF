@@ -11,6 +11,8 @@ type Instance = { id: number; name: string; version: string; loader: string; mod
 type MinecraftVersion = { id: string; kind: string; release_time: string };
 type AddonEntry = { name: string; kind: string; size: number };
 type ForgeVersion = { version: string; recommended: boolean };
+type MinecraftAccount = { id: string; username: string; uuid: string };
+type DeviceLogin = { device_code: string; user_code: string; verification_uri: string; message: string; expires_in: number; interval: number };
 
 const defaults: Instance[] = [];
 
@@ -35,6 +37,10 @@ export default function App() {
   const [forgeLoading, setForgeLoading] = useState(false);
   const [installingVersion, setInstallingVersion] = useState("");
   const [installMessage, setInstallMessage] = useState("");
+  const [accounts, setAccounts] = useState<MinecraftAccount[]>([]);
+  const [deviceLogin, setDeviceLogin] = useState<DeviceLogin | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountMessage, setAccountMessage] = useState("");
   const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null,version:null});
 
   useEffect(() => {
@@ -87,9 +93,44 @@ export default function App() {
   useEffect(() => {
     loadMinecraftVersions();
     loadInstalledProfiles();
+    loadAccounts();
     invoke<{found:boolean;executable:string|null;source:string|null;version:string|null}>("detect_java")
       .then(setJavaStatus).catch(() => undefined);
   }, []);
+
+  const loadAccounts = async () => {
+    try { setAccounts(await invoke<MinecraftAccount[]>("get_minecraft_accounts")); }
+    catch (error) { setAccountMessage(String(error)); }
+  };
+
+  const startMicrosoftLogin = async () => {
+    setAccountBusy(true); setAccountMessage("");
+    try { setDeviceLogin(await invoke<DeviceLogin>("begin_microsoft_login")); }
+    catch (error) { setAccountMessage(String(error)); }
+    finally { setAccountBusy(false); }
+  };
+
+  const finishMicrosoftLogin = async () => {
+    if (!deviceLogin) return;
+    setAccountBusy(true); setAccountMessage("Oczekiwanie na potwierdzenie logowania Microsoft…");
+    try {
+      const account = await invoke<MinecraftAccount>("finish_microsoft_login", {
+        deviceCode: deviceLogin.device_code, interval: deviceLogin.interval, expiresIn: deviceLogin.expires_in
+      });
+      setAccountMessage(`Dodano konto: ${account.username}`);
+      setDeviceLogin(null);
+      await loadAccounts();
+    } catch (error) { setAccountMessage(String(error)); }
+    finally { setAccountBusy(false); }
+  };
+
+  const removeAccount = async (id: string) => {
+    if (!window.confirm("Usunąć to konto z launchera?")) return;
+    try {
+      setAccountMessage(await invoke<string>("remove_minecraft_account", { accountId: id }));
+      await loadAccounts();
+    } catch (error) { setAccountMessage(String(error)); }
+  };
 
   const installVersion = async (versionId: string) => {
     setInstallingVersion(versionId);
@@ -222,7 +263,19 @@ export default function App() {
 
       {page === "appearance" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">PERSONALIZACJA</div><h1>Wygląd</h1><p>Wybierz kolor akcentu launchera.</p></div></div><div className="settings-card"><h3>Kolor motywu</h3><p>Zmiana koloru aktualizuje elementy interfejsu.</p><div className="swatches">{["#5687f5","#e34b55","#9b6cf6","#20ad83","#e5a13b","#e879b9"].map(color=><button key={color} className={`swatch ${accent===color?"selected":""}`} style={{background:color}} onClick={()=>setAccent(color)} aria-label={`Kolor ${color}`}/>)}</div><label className="color-input">Własny kolor HEX <input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/><code>{accent.toUpperCase()}</code></label></div></section>}
 
-      {page === "settings" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">KONFIGURACJA</div><h1>Ustawienia</h1><p>Informacje o aplikacji i lokalizacji danych.</p></div></div><div className="settings-card"><h3>Informacje</h3><div className="setting-row"><span>Aplikacja</span><b>{appInfo}</b></div><div className="setting-row"><span>Katalog instalacji</span><code>{directory}</code></div><div className="setting-row"><span>System</span><b>Windows</b></div><div className="setting-row"><span>Java</span><b>{javaStatus.found ? `Wykryto (${javaStatus.source})` : "Nie wykryto"}</b></div>{javaStatus.version && <div className="setting-row"><span>Wersja Javy</span><code>{javaStatus.version}</code></div>}{javaStatus.executable && <div className="setting-row"><span>Plik Java</span><code>{javaStatus.executable}</code></div>}<p style={{fontSize:12,color:"#9297a5",marginTop:12}}>Uruchamianie Vanilla jest dostępne w trybie offline. Forge, logowanie Microsoft i automatyczna instalacja runtime pozostają do zrobienia.</p></div></section>}
+      {page === "settings" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">KONFIGURACJA</div><h1>Ustawienia</h1><p>Informacje o aplikacji i lokalizacji danych.</p></div></div><div className="settings-card"><h3>Konta Minecraft</h3><p>Logowanie przez konto Microsoft. Konto musi posiadać Minecraft: Java Edition.</p>
+        <button className="primary-button" onClick={startMicrosoftLogin} disabled={accountBusy}>Dodaj konto Microsoft</button>
+        {deviceLogin && <div style={{marginTop:16,padding:14,border:"1px solid var(--border, #333)",borderRadius:10}}>
+          <p>Otwórz <a href={deviceLogin.verification_uri} target="_blank" rel="noreferrer">{deviceLogin.verification_uri}</a> i wpisz kod:</p>
+          <h2 style={{letterSpacing:3}}>{deviceLogin.user_code}</h2>
+          <button className="text-button" onClick={()=>navigator.clipboard?.writeText(deviceLogin.user_code)}>Kopiuj kod</button>
+          <button className="primary-button" onClick={finishMicrosoftLogin} disabled={accountBusy}>{accountBusy?"Oczekiwanie…":"Potwierdziłem logowanie"}</button>
+          <button className="text-button" onClick={()=>setDeviceLogin(null)} disabled={accountBusy}>Anuluj</button>
+        </div>}
+        {accounts.map(account=><div className="setting-row" key={account.id}><div><b>{account.username}</b><small style={{display:"block",color:"#9297a5"}}>{account.uuid}</small></div><button className="text-button" onClick={()=>removeAccount(account.id)}>Usuń</button></div>)}
+        {accounts.length===0 && <p style={{color:"#9297a5",marginTop:12}}>Nie dodano jeszcze kont.</p>}
+        {accountMessage && <p style={{marginTop:12}}>{accountMessage}</p>}</div>
+        <div className="settings-card"><h3>Informacje</h3><div className="setting-row"><span>Aplikacja</span><b>{appInfo}</b></div><div className="setting-row"><span>Katalog instalacji</span><code>{directory}</code></div><div className="setting-row"><span>System</span><b>Windows</b></div><div className="setting-row"><span>Java</span><b>{javaStatus.found ? `Wykryto (${javaStatus.source})` : "Nie wykryto"}</b></div>{javaStatus.version && <div className="setting-row"><span>Wersja Javy</span><code>{javaStatus.version}</code></div>}{javaStatus.executable && <div className="setting-row"><span>Plik Java</span><code>{javaStatus.executable}</code></div>}<p style={{fontSize:12,color:"#9297a5",marginTop:12}}>Uruchamianie Vanilla jest dostępne w trybie offline. Forge, logowanie Microsoft i automatyczna instalacja runtime pozostają do zrobienia.</p></div></section>}
     </main>
   </div>;
 }
