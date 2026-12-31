@@ -4,7 +4,8 @@ name: Build SUS Launcher for Windows
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -27,19 +28,37 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-        - name: Generate Windows icon
+      - name: Generate Windows icon
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
-          New-Item -ItemType Directory -Force src-tauri/icons
-          $bmp = New-Object System.Drawing.Bitmap 256,256
+          New-Item -ItemType Directory -Force src-tauri/icons | Out-Null
+          $bmp = [System.Drawing.Bitmap]::new(256,256)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
           $g.Clear([System.Drawing.Color]::FromArgb(20,20,27))
           $g.Dispose()
-          $bmp.Save("src-tauri/icons/icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $ms = [System.IO.MemoryStream]::new()
+          $bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Png)
           $bmp.Dispose()
-          magick src-tauri/icons/icon.png -define icon:auto-resize=256,128,64,48,32,16 src-tauri/icons/icon.ico
-      
+          $png = $ms.ToArray()
+          $ms.Dispose()
+          $fs = [System.IO.File]::Create("src-tauri/icons/icon.ico")
+          $bw = [System.IO.BinaryWriter]::new($fs)
+          $bw.Write([UInt16]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]1)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]32)
+          $bw.Write([UInt32]$png.Length)
+          $bw.Write([UInt32]22)
+          $bw.Write($png)
+          $bw.Close()
+          $fs.Close()
+
       - name: Build
         run: npm run tauri -- build
 
