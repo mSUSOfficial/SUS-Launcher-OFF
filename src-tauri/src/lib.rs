@@ -759,7 +759,7 @@ async fn install_vanilla_profile(version_id: String, profile_name: String) -> Re
             logging.pointer("/file/id").and_then(|v| v.as_str())
         ) {
             if !id.contains('/') && !id.contains('\\') && id != "." && id != ".." {
-                let logging_path = assets_dir.join("log_configs").join(id);
+                let logging_path = assets_root.join("log_configs").join(id);
                 download_to(&client, url, &logging_path).await
                     .map_err(|e| format!("Nie udało się pobrać konfiguracji logowania: {e}"))?;
             }
@@ -866,9 +866,10 @@ fn launch_arg_allowed(value: &serde_json::Value) -> bool {
     allowed
 }
 
-fn regexless_version_match(pattern: &str) -> bool {
-    // Mojang currently uses simple version-prefix expressions for Windows rules.
-    pattern.trim_start_matches('^').split('
+fn regexless_version_match(_pattern: &str) -> bool {
+    // OS version constraints are intentionally ignored; Windows architecture is checked separately.
+    true
+}
 
 #[tauri::command]
 async fn launch_profile(profile_name: String, player_name: String, account_id: Option<String>) -> Result<String, String> {
