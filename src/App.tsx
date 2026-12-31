@@ -172,6 +172,7 @@ export default function App() {
     try {
       const result = await invoke<string>("import_addon", { profileName: selectedProfile, addonType, sourcePath: selected });
       setInstallMessage(result);
+      await loadProfileAddons(selectedProfile);
     } catch (error) { setInstallMessage(String(error)); }
   };
 
