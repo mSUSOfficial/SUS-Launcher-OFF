@@ -9,7 +9,8 @@ import {
 type Page = "home" | "instances" | "mods" | "appearance" | "settings";
 type Instance = { id: number; name: string; version: string; loader: string; mods: number };
 type MinecraftVersion = { id: string; kind: string; release_time: string };
-type AddonEntry = { name: string; kind: string; size: number };\ntype ForgeVersion = { version: string; recommended: boolean };
+type AddonEntry = { name: string; kind: string; size: number };
+type ForgeVersion = { version: string; recommended: boolean };
 
 const defaults: Instance[] = [];
 
@@ -28,7 +29,10 @@ export default function App() {
   const [addonType, setAddonType] = useState("mods");
   const [selectedProfile, setSelectedProfile] = useState("");
   const [profileAddons, setProfileAddons] = useState<AddonEntry[]>([]);
-  const [addonsLoading, setAddonsLoading] = useState(false);\n  const [forgeVersions, setForgeVersions] = useState<ForgeVersion[]>([]);\n  const [selectedForge, setSelectedForge] = useState("");\n  const [forgeLoading, setForgeLoading] = useState(false);
+  const [addonsLoading, setAddonsLoading] = useState(false);
+  const [forgeVersions, setForgeVersions] = useState<ForgeVersion[]>([]);
+  const [selectedForge, setSelectedForge] = useState("");
+  const [forgeLoading, setForgeLoading] = useState(false);
   const [installingVersion, setInstallingVersion] = useState("");
   const [installMessage, setInstallMessage] = useState("");
   const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null,version:null});
@@ -104,7 +108,17 @@ export default function App() {
     }
   };
 
-  const deleteInstance = async (name: string) => {\n    if (!window.confirm(`Usunąć instalację „${name}” wraz z jej plikami, światami i dodatkami?`)) return;\n    try {\n      const result = await invoke<string>("delete_profile", { profileName: name });\n      setInstallMessage(result);\n      if (selectedProfile === name) { setSelectedProfile(""); setProfileAddons([]); }\n      await loadInstalledProfiles();\n    } catch (error) { setInstallMessage(String(error)); }\n  };\n\n  const launchInstance = async (name: string) => {
+  const deleteInstance = async (name: string) => {
+    if (!window.confirm(`Usunąć instalację „${name}” wraz z jej plikami, światami i dodatkami?`)) return;
+    try {
+      const result = await invoke<string>("delete_profile", { profileName: name });
+      setInstallMessage(result);
+      if (selectedProfile === name) { setSelectedProfile(""); setProfileAddons([]); }
+      await loadInstalledProfiles();
+    } catch (error) { setInstallMessage(String(error)); }
+  };
+
+  const launchInstance = async (name: string) => {
     setInstallMessage("");
     try {
       const result = await invoke<string>("launch_profile", { profileName: name, playerName });
@@ -114,7 +128,45 @@ export default function App() {
     }
   };
 
-  const loadForgeVersions = async (profileName: string) => {\n    const profile = instances.find(item => item.name === profileName);\n    if (!profile || profile.loader !== "Vanilla") { setForgeVersions([]); setSelectedForge(""); return; }\n    setForgeLoading(true);\n    try {\n      const versions = await invoke<ForgeVersion[]>("get_forge_versions", { minecraftVersion: profile.version });\n      setForgeVersions(versions); setSelectedForge(versions[0]?.version || "");\n    } catch (error) { setForgeVersions([]); setInstallMessage(String(error)); }\n    finally { setForgeLoading(false); }\n  };\n\n  const installForge = async () => {\n    if (!selectedProfile || !selectedForge) return;\n    setForgeLoading(true); setInstallMessage("Instalowanie Forge…");\n    try {\n      const result = await invoke<string>("install_forge", { profileName: selectedProfile, forgeVersion: selectedForge });\n      setInstallMessage(result); await loadInstalledProfiles();\n    } catch (error) { setInstallMessage(String(error)); }\n    finally { setForgeLoading(false); }\n  };\n\n  const loadProfileAddons = async (profileName: string) => {\n    if (!profileName) { setProfileAddons([]); return; }\n    setAddonsLoading(true);\n    try { setProfileAddons(await invoke<AddonEntry[]>("get_profile_addons", { profileName })); }\n    catch (error) { setInstallMessage(String(error)); }\n    finally { setAddonsLoading(false); }\n  };\n\n  const removeAddon = async (name: string) => {\n    if (!selectedProfile) return;\n    try {\n      const result = await invoke<string>("remove_profile_addon", { profileName: selectedProfile, addonName: name });\n      setInstallMessage(result);\n      await loadProfileAddons(selectedProfile);\n    } catch (error) { setInstallMessage(String(error)); }\n  };\n\n  const importAddon = async () => {
+  const loadForgeVersions = async (profileName: string) => {
+    const profile = instances.find(item => item.name === profileName);
+    if (!profile || profile.loader !== "Vanilla") { setForgeVersions([]); setSelectedForge(""); return; }
+    setForgeLoading(true);
+    try {
+      const versions = await invoke<ForgeVersion[]>("get_forge_versions", { minecraftVersion: profile.version });
+      setForgeVersions(versions); setSelectedForge(versions[0]?.version || "");
+    } catch (error) { setForgeVersions([]); setInstallMessage(String(error)); }
+    finally { setForgeLoading(false); }
+  };
+
+  const installForge = async () => {
+    if (!selectedProfile || !selectedForge) return;
+    setForgeLoading(true); setInstallMessage("Instalowanie Forge…");
+    try {
+      const result = await invoke<string>("install_forge", { profileName: selectedProfile, forgeVersion: selectedForge });
+      setInstallMessage(result); await loadInstalledProfiles();
+    } catch (error) { setInstallMessage(String(error)); }
+    finally { setForgeLoading(false); }
+  };
+
+  const loadProfileAddons = async (profileName: string) => {
+    if (!profileName) { setProfileAddons([]); return; }
+    setAddonsLoading(true);
+    try { setProfileAddons(await invoke<AddonEntry[]>("get_profile_addons", { profileName })); }
+    catch (error) { setInstallMessage(String(error)); }
+    finally { setAddonsLoading(false); }
+  };
+
+  const removeAddon = async (name: string) => {
+    if (!selectedProfile) return;
+    try {
+      const result = await invoke<string>("remove_profile_addon", { profileName: selectedProfile, addonName: name });
+      setInstallMessage(result);
+      await loadProfileAddons(selectedProfile);
+    } catch (error) { setInstallMessage(String(error)); }
+  };
+
+  const importAddon = async () => {
     if (!selectedProfile) { setInstallMessage("Najpierw utwórz instalację Minecrafta."); return; }
     const filters = addonType === "mods" ? [{ name: "Pliki modów JAR", extensions: ["jar"] }] : [{ name: "Paczki ZIP", extensions: ["zip"] }];
     const selected = await open({ multiple: false, filters });
