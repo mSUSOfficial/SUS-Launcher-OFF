@@ -612,7 +612,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             detect_java,
-            launch_profile,
             import_addon,
             get_profile_addons,
             remove_profile_addon,
