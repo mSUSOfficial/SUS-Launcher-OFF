@@ -1,34 +1,32 @@
-# SUS Launcher — build package
+# SUS Launcher
 
-To repozytorium projektu SUS Launcher. Projekt używa Tauri 2, Rust, React i TypeScript.
+SUS Launcher is a Windows-focused Minecraft Java launcher built with Tauri 2, Rust, React and TypeScript.
 
-## Jak uzyskać instalator Windows bez instalowania narzędzi na swoim komputerze
+## Current development status
 
-1. Zaloguj się na GitHub i utwórz **publiczne** repozytorium o nazwie `sus-launcher`.
-2. Rozpakuj ZIP i wgraj całą jego zawartość do repozytorium (łącznie z ukrytym folderem `.github`).
-3. Otwórz zakładkę **Actions**. Jeśli GitHub poprosi o włączenie workflow, zaakceptuj.
-4. Uruchom workflow **Build SUS Launcher for Windows** przyciskiem **Run workflow** albo wypchnij commit na gałąź `main`.
-5. Po zakończeniu otwórz wykonany workflow i pobierz artefakt `SUS-Launcher-Windows-Installer`.
-6. W środku znajdziesz instalator `.exe` (NSIS), o ile kompilacja zakończy się poprawnie.
+Implemented in the development branch:
+- Official Mojang version manifest lookup.
+- Vanilla profile installation with separate instance folders and downloaded game assets/libraries.
+- Vanilla and Forge profile launch implementation with offline mode and optional Microsoft-account session refresh (requires a locally installed compatible Java runtime; end-to-end verification is still pending).
+- Java runtime detection and version display.
+- Import, listing and removal of local JAR mods and ZIP shader/resource packs.
+- Persistent accent color setting.
+- Isolated profile deletion.
+- Official Forge version lookup and Forge client installation integration (not yet verified end-to-end).
+- Microsoft device-code sign-in, Minecraft Java ownership/profile verification, multiple saved account entries, and refresh-token storage in Windows Credential Manager.
+- Windows NSIS installer build through GitHub Actions.
 
-## Ważne — aktualny zakres
+Not implemented or not yet verified end-to-end:
+- Full compatibility of Forge installers and inherited launch arguments across supported Minecraft versions.
+- Automatic Java runtime installation.
+- Full compatibility of launcher arguments across every Minecraft version.
+- Real-account sign-in and authenticated online play on a clean Windows machine.
+- End-to-end testing on a clean Windows machine.
 
-To nadal jest **wersja developerska interfejsu**, a nie gotowy launcher Minecraft. Zawiera:
-- interfejs SUS Launcher;
-- widoki Start, Instalacje, Mody i dodatki, Wygląd i Ustawienia;
-- zmianę koloru motywu;
-- podstawową komendę Rust zwracającą informacje o aplikacji i katalog danych.
+Loader scope: Forge only. Fabric, NeoForge and Quilt are intentionally out of scope.
 
-Nie zawiera jeszcze:
-- logowania Microsoft/Xbox/Minecraft;
-- pobierania i uruchamiania Minecraft Java;
-- instalowania wersji Vanilla, Forge, Fabric, NeoForge ani Quilt;
-- instalowania i aktualizowania modów, shaderów i resource packów;
-- trwałego zapisu profili i ich pełnej izolacji.
+## Build
 
-Workflow buduje instalator z aktualnego kodu. **Nie dodaje automatycznie brakujących funkcji Minecrafta.** Nie publikuj tego jako gotowej wersji launchera.
+The GitHub Actions workflow **Build SUS Launcher for Windows** builds the Windows installer on pushes to the development branch. Download the installer from the workflow artifact after a successful run.
 
-## Stos technologiczny
-- Tauri 2 + Rust
-- React + TypeScript + Vite
-- GitHub Actions (`windows-latest`) do budowania instalatora Windows
+This is a development build. Microsoft authentication is required for authenticated online multiplayer access.
