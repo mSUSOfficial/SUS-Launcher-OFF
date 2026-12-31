@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    sus_launcher_lib::run();
+    sus_client_lib::run();
 }
