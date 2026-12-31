@@ -24,7 +24,7 @@ export default function App() {
   const [profileName, setProfileName] = useState("Moja instalacja");
   const [installingVersion, setInstallingVersion] = useState("");
   const [installMessage, setInstallMessage] = useState("");
-  const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null});
+  const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null,version:null});
 
   useEffect(() => {
     document.documentElement.style.setProperty("--accent", accent);
