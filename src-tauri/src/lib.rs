@@ -216,6 +216,28 @@ fn remove_profile_addon(profile_name: String, addon_name: String) -> Result<Stri
     Err("Nie znaleziono takiego dodatku w wybranej instalacji".into())
 }
 
+
+#[tauri::command]
+fn delete_profile(profile_name: String) -> Result<String, String> {
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    if !base.exists() { return Err("Nie znaleziono katalogu instalacji".into()); }
+    let mut target = None;
+    for entry in fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { target = Some(path); break; }
+            }
+        }
+    }
+    let target = target.ok_or("Nie znaleziono wybranej instalacji")?;
+    if !target.starts_with(&base) { return Err("Nieprawidłowa ścieżka instalacji".into()); }
+    fs::remove_dir_all(&target).map_err(|e| format!("Nie udało się usunąć instalacji: {e}"))?;
+    Ok(format!("Usunięto instalację „{}”.", profile_name))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
@@ -510,6 +532,7 @@ pub fn run() {
             import_addon,
             get_profile_addons,
             remove_profile_addon,
+            delete_profile,
             get_instances_dir,
             get_installed_profiles,
             get_minecraft_versions,
