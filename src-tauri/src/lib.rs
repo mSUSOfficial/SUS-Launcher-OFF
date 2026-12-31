@@ -41,7 +41,7 @@ struct ClientDownload {
     url: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 struct InstalledProfile {
     name: String,
     version: String,
@@ -65,6 +65,30 @@ fn get_instances_dir() -> Result<String, String> {
     let path = base.join("SUS Launcher").join("instances");
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn get_installed_profiles() -> Result<Vec<InstalledProfile>, String> {
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    if !base.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))?;
+    let mut profiles = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path().join("profile.json");
+        if !path.is_file() {
+            continue;
+        }
+        let bytes = fs::read(path).map_err(|e| format!("Nie można odczytać profilu: {e}"))?;
+        if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+            profiles.push(profile);
+        }
+    }
+    profiles.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(profiles)
 }
 
 #[tauri::command]
@@ -186,6 +210,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_instances_dir,
+            get_installed_profiles,
             get_minecraft_versions,
             install_vanilla_profile
         ])
