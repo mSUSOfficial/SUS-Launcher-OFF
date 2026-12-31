@@ -55,6 +55,12 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function openVerificationPage() {
+    if (!login) return;
+    try { await invoke("open_verification_url", { url: login.verification_uri }); }
+    catch (e) { setError("Nie udało się otworzyć strony Microsoft: " + String(e)); }
+  }
+
   async function copyCode() {
     if (!login) return;
     try { await navigator.clipboard.writeText(login.user_code); setCopied(true); setTimeout(() => setCopied(false), 1800); }
@@ -73,7 +79,7 @@ export default function App() {
       <div className="account-panel">
         {account ? <div className="account-row"><div className="avatar">{account.username.slice(0,1).toUpperCase()}</div><div className="account-copy"><small>ZALOGOWANO JAKO</small><b>{account.username}</b></div><ShieldCheck className="verified" size={21}/></div>
         : <div className="login-intro"><div className="login-icon"><LogIn size={20}/></div><div><b>Połącz konto Microsoft</b><small>Wymagane konto z Minecraft: Java Edition.</small></div></div>}
-        {login && <div className="device-code"><small>KOD LOGOWANIA MICROSOFT</small><div className="code-line"><strong>{login.user_code}</strong><button onClick={copyCode} aria-label="Kopiuj kod">{copied?<Check size={17}/>:<Copy size={17}/>}</button></div><a href={login.verification_uri} target="_blank" rel="noreferrer">Otwórz stronę logowania <ExternalLink size={13}/></a><p>Wpisz kod na stronie Microsoft. Nie zamykaj tego okna.</p></div>}
+        {login && <div className="device-code"><small>KOD LOGOWANIA MICROSOFT</small><div className="code-line"><strong>{login.user_code}</strong><button onClick={copyCode} aria-label="Kopiuj kod">{copied?<Check size={17}/>:<Copy size={17}/>}</button></div><button className="verification-link" onClick={openVerificationPage}>Otwórz stronę logowania <ExternalLink size={13}/></button><p>Wpisz kod na stronie Microsoft. Nie zamykaj tego okna.</p></div>}
         {!account && !login && <button className="secondary-button" disabled={busy} onClick={signIn}><LogIn size={17}/> Zaloguj przez Microsoft</button>}
         {account && <button className="play-button" disabled={busy} onClick={launch}>{busy?<LoaderCircle className="spin" size={19}/>:<Gamepad2 size={19}/>} {busy?"CHWILA...":"GRAJ"}</button>}
       </div>
