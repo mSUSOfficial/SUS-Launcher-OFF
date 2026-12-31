@@ -337,7 +337,8 @@ fn dirs_path() -> Option<PathBuf> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            get_app_info,\n            detect_java,
+            get_app_info,
+            detect_java,
             get_instances_dir,
             get_installed_profiles,
             get_minecraft_versions,
