@@ -663,13 +663,47 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
     let profile_dir = find_profile_dir(&profile_name)?;
     let bytes = fs::read(profile_dir.join("profile.json")).map_err(|e| e.to_string())?;
     let profile: InstalledProfile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if profile.loader != "Vanilla" {
-        return Err("Uruchamianie profili Forge nie jest jeszcze obsługiwane. Najpierw uruchamiamy stabilnie Vanilla.".into());
-    }
     let version_dir = profile_dir.join("versions").join(&profile.version);
     let metadata_path = version_dir.join(format!("{}.json", profile.version));
     let metadata_bytes = fs::read(&metadata_path).map_err(|_| "Brakuje metadanych wersji. Usuń profil i zainstaluj go ponownie.".to_string())?;
-    let metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes).map_err(|e| format!("Nieprawidłowe metadane Minecrafta: {e}"))?;
+    let mut metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes).map_err(|e| format!("Nieprawidłowe metadane Minecrafta: {e}"))?;
+
+    // Forge stores its own version JSON with inheritsFrom pointing to the base Minecraft version.
+    if profile.loader == "Forge" {
+        let parent_id = metadata.get("inheritsFrom").and_then(|v| v.as_str())
+            .ok_or("Metadane Forge nie wskazują wersji bazowej Minecrafta")?.to_string();
+        let parent_path = profile_dir.join("versions").join(&parent_id).join(format!("{parent_id}.json"));
+        let parent_bytes = fs::read(&parent_path)
+            .map_err(|_| format!("Brakuje metadanych bazowej wersji Minecrafta {parent_id}"))?;
+        let parent: serde_json::Value = serde_json::from_slice(&parent_bytes)
+            .map_err(|e| format!("Nieprawidłowe metadane bazowej wersji: {e}"))?;
+
+        // Parent libraries first, then Forge libraries; keep both argument sets.
+        let mut libraries = parent.get("libraries").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        if let Some(extra) = metadata.get("libraries").and_then(|v| v.as_array()) {
+            for item in extra {
+                if !libraries.iter().any(|existing| existing == item) { libraries.push(item.clone()); }
+            }
+        }
+        metadata["libraries"] = serde_json::Value::Array(libraries);
+
+        for key in ["game", "jvm"] {
+            let mut args = parent.pointer(&format!("/arguments/{key}"))
+                .and_then(|v| v.as_array()).cloned().unwrap_or_default();
+            if let Some(extra) = metadata.pointer(&format!("/arguments/{key}")).and_then(|v| v.as_array()) {
+                args.extend(extra.iter().cloned());
+            }
+            if !args.is_empty() {
+                if metadata.get("arguments").is_none() || !metadata["arguments"].is_object() {
+                    metadata["arguments"] = serde_json::json!({});
+                }
+                metadata["arguments"][key] = serde_json::Value::Array(args);
+            }
+        }
+        if metadata.get("assetIndex").is_none() { metadata["assetIndex"] = parent["assetIndex"].clone(); }
+        if metadata.get("assets").is_none() { metadata["assets"] = parent["assets"].clone(); }
+        if metadata.get("mainClass").is_none() { metadata["mainClass"] = parent["mainClass"].clone(); }
+    }
     let java = detect_java().executable.ok_or("Nie wykryto Javy. Zainstaluj odpowiednią wersję Javy i spróbuj ponownie.")?;
     let main_class = metadata.get("mainClass").and_then(|v| v.as_str()).ok_or("Metadane nie zawierają mainClass")?;
     let libraries_dir = profile_dir.join("libraries");
