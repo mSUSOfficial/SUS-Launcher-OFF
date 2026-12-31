@@ -1,93 +1,85 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import {
-  Blocks, Boxes, Download, FolderOpen, Gamepad2, HardDrive,
-  Palette, Plus, Settings, SlidersHorizontal, Sparkles, Wrench
-} from "lucide-react";
+import { Gamepad2, ShieldCheck, LogIn, LoaderCircle, ExternalLink, Copy, Check } from "lucide-react";
 
-type Page = "home" | "instances" | "mods" | "appearance" | "settings";
-type Instance = { id: number; name: string; version: string; loader: string; mods: number };
-
-const defaults: Instance[] = [
-  { id: 1, name: "Vanilla 1.21.1", version: "1.21.1", loader: "Vanilla", mods: 0 },
-  { id: 2, name: "Survival modded", version: "1.20.1", loader: "Forge", mods: 34 }
-];
+type Account = { id: string; username: string; uuid: string };
+type DeviceLogin = { device_code: string; user_code: string; verification_uri: string; message: string; expires_in: number; interval: number };
+type Version = { id: string; kind: string; release_time: string; url: string };
 
 export default function App() {
-  const [page, setPage] = useState<Page>("home");
-  const [accent, setAccent] = useState("#5687f5");
-  const [instances, setInstances] = useState(defaults);
-  const [appInfo, setAppInfo] = useState("SUS Launcher • wersja 0.1.0");
-  const [directory, setDirectory] = useState("Ładowanie...");
+  const [account, setAccount] = useState<Account | null>(null);
+  const [login, setLogin] = useState<DeviceLogin | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("Zaloguj się na konto Microsoft, aby uruchomić Minecraft.");
+  const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    document.documentElement.style.setProperty("--accent", accent);
-  }, [accent]);
-
-  useEffect(() => {
-    invoke<{name:string; version:string; platform:string}>("get_app_info")
-      .then(info => setAppInfo(`${info.name} • wersja ${info.version}`))
+    invoke<Account[]>("get_minecraft_accounts")
+      .then(items => { if (items.length) setAccount(items[0]); })
       .catch(() => undefined);
-    invoke<string>("get_instances_dir")
-      .then(setDirectory)
-      .catch(() => setDirectory("Dostępne po uruchomieniu aplikacji Tauri"));
   }, []);
 
-  const addInstance = () => {
-    const next = instances.length + 1;
-    setInstances([...instances, {
-      id: Date.now(), name: `Nowa instalacja ${next}`,
-      version: "Do skonfigurowania", loader: "Vanilla", mods: 0
-    }]);
-    setPage("instances");
-  };
+  async function signIn() {
+    setBusy(true); setError(""); setStatus("Łączenie z Microsoft...");
+    try {
+      const code = await invoke<DeviceLogin>("begin_microsoft_login");
+      setLogin(code);
+      setStatus("Otwórz stronę Microsoft i wpisz wyświetlony kod. Czekam na potwierdzenie...");
+      const signedIn = await invoke<Account>("finish_microsoft_login", {
+        deviceCode: code.device_code, interval: code.interval, expiresIn: code.expires_in
+      });
+      setAccount(signedIn); setLogin(null);
+      setStatus(`Zalogowano jako ${signedIn.username}. Możesz uruchomić grę.`);
+    } catch (e) {
+      setLogin(null); setError(String(e)); setStatus("Logowanie nie powiodło się.");
+    } finally { setBusy(false); }
+  }
 
-  const nav = [
-    { id: "home" as Page, label: "Start", icon: Gamepad2 },
-    { id: "instances" as Page, label: "Instalacje", icon: Boxes },
-    { id: "mods" as Page, label: "Mody i dodatki", icon: Blocks },
-    { id: "appearance" as Page, label: "Wygląd", icon: Palette },
-    { id: "settings" as Page, label: "Ustawienia", icon: Settings }
-  ];
+  async function launch() {
+    if (!account) return;
+    setBusy(true); setError(""); setStatus("Sprawdzam Minecraft i przygotowuję grę...");
+    try {
+      const versions = await invoke<Version[]>("get_minecraft_versions");
+      const latest = versions.find(v => v.kind === "release");
+      if (!latest) throw new Error("Nie znaleziono najnowszej wersji Minecraft Java.");
+      setStatus(`Pobieram Minecraft ${latest.id}. Przy pierwszym uruchomieniu może to potrwać.`);
+      await invoke("install_vanilla_profile", { versionId: latest.id, profileName: "SUS Client" });
+      setStatus("Uruchamiam Minecraft...");
+      const result = await invoke<string>("launch_profile", {
+        profileName: "SUS Client", playerName: "", accountId: account.id
+      });
+      setStatus(result);
+    } catch (e) {
+      setError(String(e)); setStatus("Nie udało się uruchomić Minecrafta.");
+    } finally { setBusy(false); }
+  }
 
-  return <div className="app-shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark">S</div><div><b>SUS Launcher</b><small>MINECRAFT JAVA</small></div></div>
-      <div className="nav-label">MENU</div>
-      <nav>{nav.map(item => {
-        const Icon = item.icon;
-        return <button key={item.id} className={`nav-item ${page === item.id ? "active" : ""}`} onClick={() => setPage(item.id)}>
-          <Icon size={18}/><span>{item.label}</span>
-        </button>;
-      })}</nav>
-      <div className="sidebar-bottom"><div className="online-dot"/> Gotowy do działania</div>
-    </aside>
+  async function copyCode() {
+    if (!login) return;
+    try { await navigator.clipboard.writeText(login.user_code); setCopied(true); setTimeout(() => setCopied(false), 1800); }
+    catch { setError("Nie udało się skopiować kodu. Zaznacz go i skopiuj ręcznie."); }
+  }
 
-    <main className="main">
-      <header className="topbar"><div className="breadcrumb">SUS Launcher <span>/</span> {nav.find(n => n.id === page)?.label}</div><div className="top-actions"><span className="version-pill">PREVIEW 0.1.0</span><button className="icon-button" onClick={() => setPage("settings")} aria-label="Ustawienia"><SlidersHorizontal size={18}/></button></div></header>
-      {page === "home" && <section className="content">
-        <div className="hero">
-          <div className="hero-copy"><div className="eyebrow"><Sparkles size={14}/> TWOJE MINECRAFT. TWOJE ZASADY.</div><h1>Witaj w<br/><em>SUS Launcher.</em></h1><p>Jedno miejsce na wszystkie wersje, mody i własne konfiguracje Minecrafta.</p><button className="primary-button" onClick={() => setPage("instances")}><Gamepad2 size={17}/> Przejdź do instalacji</button></div>
-          <div className="hero-art"><div className="cube cube-back"/><div className="cube cube-front"><Blocks size={76}/></div><div className="orbit orbit-one"/><div className="orbit orbit-two"/></div>
-        </div>
-        <div className="section-heading"><div><div className="eyebrow muted">TWOJA BIBLIOTEKA</div><h2>Ostatnie instalacje</h2></div><button className="text-button" onClick={() => setPage("instances")}>Wszystkie <span>→</span></button></div>
-        <div className="instance-grid">{instances.slice(0, 3).map(instance => <InstanceCard key={instance.id} instance={instance} onClick={() => setPage("instances")}/>)}
-          <button className="add-card" onClick={addInstance}><span className="add-circle"><Plus size={22}/></span><b>Dodaj instalację</b><small>Utwórz nowy profil gry</small></button>
-        </div>
-        <div className="info-strip"><div className="info-icon"><HardDrive size={19}/></div><div><b>Twoje instalacje będą oddzielone</b><p>Każdy profil otrzyma własne mody, shadery, resource packi i ustawienia.</p></div></div>
-      </section>}
-
-      {page === "instances" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">BIBLIOTEKA GRY</div><h1>Instalacje</h1><p>Zarządzaj osobnymi profilami Minecrafta.</p></div><button className="primary-button" onClick={addInstance}><Plus size={17}/> Nowa instalacja</button></div><div className="instance-list">{instances.map(instance => <InstanceCard key={instance.id} instance={instance} onClick={() => undefined}/>)}</div><div className="notice"><Wrench size={18}/><span>To wstępny interfejs. Kreator wersji, loaderów i pobieranie plików dodamy w kolejnych etapach.</span></div></section>}
-
-      {page === "mods" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">ZAWARTOŚĆ GRY</div><h1>Mody i dodatki</h1><p>Docelowo tutaj wybierzesz instalację i zarządzisz jej zawartością.</p></div></div><div className="feature-grid">{[["Mody","Instaluj i aktualizuj mody","package"],["Shadery","Zarządzaj shaderpackami","sparkles"],["Resource packi","Dodawaj paczki tekstur","image"]].map(([title,desc])=><div className="feature-card" key={title}><div className="feature-icon"><Blocks size={22}/></div><h3>{title}</h3><p>{desc}</p><span className="coming">W PLANIE</span></div>)}</div></section>}
-
-      {page === "appearance" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">PERSONALIZACJA</div><h1>Wygląd</h1><p>Wybierz kolor akcentu launchera.</p></div></div><div className="settings-card"><h3>Kolor motywu</h3><p>Zmiana koloru aktualizuje elementy interfejsu.</p><div className="swatches">{["#5687f5","#e34b55","#9b6cf6","#20ad83","#e5a13b","#e879b9"].map(color=><button key={color} className={`swatch ${accent===color?"selected":""}`} style={{background:color}} onClick={()=>setAccent(color)} aria-label={`Kolor ${color}`}/>)}</div><label className="color-input">Własny kolor HEX <input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/><code>{accent.toUpperCase()}</code></label></div></section>}
-
-      {page === "settings" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">KONFIGURACJA</div><h1>Ustawienia</h1><p>Informacje o aplikacji i lokalizacji danych.</p></div></div><div className="settings-card"><h3>Informacje</h3><div className="setting-row"><span>Aplikacja</span><b>{appInfo}</b></div><div className="setting-row"><span>Katalog instalacji</span><code>{directory}</code></div><div className="setting-row"><span>System</span><b>Windows</b></div></div></section>}
-    </main>
-  </div>;
-}
-
-function InstanceCard({instance, onClick}:{instance:Instance;onClick:()=>void}) {
-  return <button className="instance-card" onClick={onClick}><div className="instance-art"><div className="mini-cube"><Blocks size={31}/></div><span className="instance-version">{instance.version}</span></div><div className="instance-details"><b>{instance.name}</b><span>{instance.loader} <i/> {instance.mods} modów</span></div><div className="instance-arrow">→</div></button>;
+  return <main className="screen">
+    <div className="glow glow-one"/><div className="glow glow-two"/>
+    <section className="client">
+      <header className="brand"><div className="brand-icon"><Gamepad2 size={25}/></div><div><span>SUS</span> CLIENT</div><small>MINECRAFT JAVA</small></header>
+      <div className="hero">
+        <div className="eyebrow"><span/> YOUR GAME STARTS HERE</div>
+        <h1>Wskakuj<br/><em>do gry.</em></h1>
+        <p>Jedno logowanie. Jeden przycisk. Minecraft.</p>
+      </div>
+      <div className="account-panel">
+        {account ? <div className="account-row"><div className="avatar">{account.username.slice(0,1).toUpperCase()}</div><div className="account-copy"><small>ZALOGOWANO JAKO</small><b>{account.username}</b></div><ShieldCheck className="verified" size={21}/></div>
+        : <div className="login-intro"><div className="login-icon"><LogIn size={20}/></div><div><b>Połącz konto Microsoft</b><small>Wymagane konto z Minecraft: Java Edition.</small></div></div>}
+        {login && <div className="device-code"><small>KOD LOGOWANIA MICROSOFT</small><div className="code-line"><strong>{login.user_code}</strong><button onClick={copyCode} aria-label="Kopiuj kod">{copied?<Check size={17}/>:<Copy size={17}/>}</button></div><a href={login.verification_uri} target="_blank" rel="noreferrer">Otwórz stronę logowania <ExternalLink size={13}/></a><p>Wpisz kod na stronie Microsoft. Nie zamykaj tego okna.</p></div>}
+        {!account && !login && <button className="secondary-button" disabled={busy} onClick={signIn}><LogIn size={17}/> Zaloguj przez Microsoft</button>}
+        {account && <button className="play-button" disabled={busy} onClick={launch}>{busy?<LoaderCircle className="spin" size={19}/>:<Gamepad2 size={19}/>} {busy?"CHWILA...":"GRAJ"}</button>}
+      </div>
+      <div className="status"><span className={error?"status-dot bad":"status-dot"}/><p>{status}</p></div>
+      {error && <div className="error">{error}</div>}
+      <footer><span>SUS CLIENT <i>0.1.0</i></span><span>NOT AN OFFICIAL MOJANG PRODUCT</span></footer>
+    </section>
+  </main>;
 }
