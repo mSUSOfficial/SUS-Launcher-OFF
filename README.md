@@ -8,21 +8,23 @@ Implemented in the development branch:
 - Official Mojang version manifest lookup.
 - Vanilla profile installation with separate instance folders and downloaded game assets/libraries.
 - Java runtime detection and version display.
-- Offline-mode launch command for installed profiles (requires a compatible Java installation).
-- Import of local JAR mods and ZIP shader/resource packs into a selected profile folder.
+- Import, listing and removal of local JAR mods and ZIP shader/resource packs.
 - Persistent accent color setting.
+- Isolated profile deletion.
+- Forge version lookup and an initial Forge installer integration (not yet verified end-to-end).
 - Windows NSIS installer build through GitHub Actions.
 
 Not implemented or not yet verified end-to-end:
+- Starting Minecraft from an installed profile.
 - Microsoft / Xbox / Minecraft account authentication.
 - Automatic Java runtime installation.
-- Forge, Fabric, NeoForge and Quilt installation.
 - Full compatibility of launcher arguments across every Minecraft version.
-- In-launcher browsing, updating and removal of add-ons.
 - End-to-end testing on a clean Windows machine.
+
+Loader scope: Forge only. Fabric, NeoForge and Quilt are intentionally out of scope.
 
 ## Build
 
 The GitHub Actions workflow **Build SUS Launcher for Windows** builds the Windows installer on pushes to the development branch. Download the installer from the workflow artifact after a successful run.
 
-This is a development build. Offline launch is not equivalent to Microsoft authentication and does not provide authenticated online multiplayer access.
+This is a development build. Microsoft authentication is required for authenticated online multiplayer access.
