@@ -24,7 +24,7 @@ export default function App() {
   const [profileName, setProfileName] = useState("Moja instalacja");
   const [installingVersion, setInstallingVersion] = useState("");
   const [installMessage, setInstallMessage] = useState("");
-  const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null}>({found:false,executable:null,source:null});
+  const [javaStatus, setJavaStatus] = useState<{found:boolean;executable:string|null;source:string|null;version:string|null}>({found:false,executable:null,source:null});
 
   useEffect(() => {
     document.documentElement.style.setProperty("--accent", accent);
@@ -70,7 +70,7 @@ export default function App() {
   useEffect(() => {
     loadMinecraftVersions();
     loadInstalledProfiles();
-    invoke<{found:boolean;executable:string|null;source:string|null}>("detect_java")
+    invoke<{found:boolean;executable:string|null;source:string|null;version:string|null}>("detect_java")
       .then(setJavaStatus).catch(() => undefined);
   }, []);
 
@@ -137,7 +137,7 @@ export default function App() {
 
       {page === "appearance" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">PERSONALIZACJA</div><h1>Wygląd</h1><p>Wybierz kolor akcentu launchera.</p></div></div><div className="settings-card"><h3>Kolor motywu</h3><p>Zmiana koloru aktualizuje elementy interfejsu.</p><div className="swatches">{["#5687f5","#e34b55","#9b6cf6","#20ad83","#e5a13b","#e879b9"].map(color=><button key={color} className={`swatch ${accent===color?"selected":""}`} style={{background:color}} onClick={()=>setAccent(color)} aria-label={`Kolor ${color}`}/>)}</div><label className="color-input">Własny kolor HEX <input type="color" value={accent} onChange={e=>setAccent(e.target.value)}/><code>{accent.toUpperCase()}</code></label></div></section>}
 
-      {page === "settings" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">KONFIGURACJA</div><h1>Ustawienia</h1><p>Informacje o aplikacji i lokalizacji danych.</p></div></div><div className="settings-card"><h3>Informacje</h3><div className="setting-row"><span>Aplikacja</span><b>{appInfo}</b></div><div className="setting-row"><span>Katalog instalacji</span><code>{directory}</code></div><div className="setting-row"><span>System</span><b>Windows</b></div><div className="setting-row"><span>Java</span><b>{javaStatus.found ? `Wykryto (${javaStatus.source})` : "Nie wykryto"}</b></div>{javaStatus.executable && <div className="setting-row"><span>Plik Java</span><code>{javaStatus.executable}</code></div>}<p style={{fontSize:12,color:"#9297a5",marginTop:12}}>Wykrywanie Javy jest wstępne. Automatyczna instalacja runtime i uruchamianie gry są nadal w trakcie prac.</p></div></section>}
+      {page === "settings" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">KONFIGURACJA</div><h1>Ustawienia</h1><p>Informacje o aplikacji i lokalizacji danych.</p></div></div><div className="settings-card"><h3>Informacje</h3><div className="setting-row"><span>Aplikacja</span><b>{appInfo}</b></div><div className="setting-row"><span>Katalog instalacji</span><code>{directory}</code></div><div className="setting-row"><span>System</span><b>Windows</b></div><div className="setting-row"><span>Java</span><b>{javaStatus.found ? `Wykryto (${javaStatus.source})` : "Nie wykryto"}</b></div>{javaStatus.version && <div className="setting-row"><span>Wersja Javy</span><code>{javaStatus.version}</code></div>}{javaStatus.executable && <div className="setting-row"><span>Plik Java</span><code>{javaStatus.executable}</code></div>}<p style={{fontSize:12,color:"#9297a5",marginTop:12}}>Wykrywanie Javy jest wstępne. Automatyczna instalacja runtime i uruchamianie gry są nadal w trakcie prac.</p></div></section>}
     </main>
   </div>;
 }
