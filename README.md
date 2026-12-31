@@ -7,6 +7,7 @@ SUS Launcher is a Windows-focused Minecraft Java launcher built with Tauri 2, Ru
 Implemented in the development branch:
 - Official Mojang version manifest lookup.
 - Vanilla profile installation with separate instance folders and downloaded game assets/libraries.
+- Initial offline launch support for Vanilla profiles (requires a locally installed compatible Java runtime; not yet verified end-to-end).
 - Java runtime detection and version display.
 - Import, listing and removal of local JAR mods and ZIP shader/resource packs.
 - Persistent accent color setting.
@@ -15,10 +16,11 @@ Implemented in the development branch:
 - Windows NSIS installer build through GitHub Actions.
 
 Not implemented or not yet verified end-to-end:
-- Starting Minecraft from an installed profile.
+- Starting Forge profiles.
 - Microsoft / Xbox / Minecraft account authentication.
 - Automatic Java runtime installation.
 - Full compatibility of launcher arguments across every Minecraft version.
+- Microsoft account authentication and authenticated online play.
 - End-to-end testing on a clean Windows machine.
 
 Loader scope: Forge only. Fabric, NeoForge and Quilt are intentionally out of scope.
