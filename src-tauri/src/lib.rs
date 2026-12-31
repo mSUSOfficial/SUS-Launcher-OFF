@@ -146,6 +146,76 @@ fn import_addon(profile_name: String, addon_type: String, source_path: String) -
     Ok(format!("Dodano {} do instalacji „{}”.", file_name.to_string_lossy(), profile_name))
 }
 
+
+#[derive(Serialize)]
+struct AddonEntry {
+    name: String,
+    kind: String,
+    size: u64,
+}
+
+#[tauri::command]
+fn get_profile_addons(profile_name: String) -> Result<Vec<AddonEntry>, String> {
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    let mut profile_dir = None;
+    for entry in fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { profile_dir = Some(path); break; }
+            }
+        }
+    }
+    let profile_dir = profile_dir.ok_or("Nie znaleziono wybranej instalacji")?;
+    let mut result = Vec::new();
+    for (folder, kind) in [("mods", "Mod"), ("shaderpacks", "Shaderpack"), ("resourcepacks", "Resource pack")] {
+        let dir = profile_dir.join(folder);
+        if !dir.exists() { continue; }
+        for entry in fs::read_dir(dir).map_err(|e| format!("Nie można odczytać dodatków: {e}"))? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            if !entry.path().is_file() { continue; }
+            let metadata = entry.metadata().map_err(|e| e.to_string())?;
+            result.push(AddonEntry {
+                name: entry.file_name().to_string_lossy().to_string(),
+                kind: kind.to_string(),
+                size: metadata.len(),
+            });
+        }
+    }
+    result.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(result)
+}
+
+#[tauri::command]
+fn remove_profile_addon(profile_name: String, addon_name: String) -> Result<String, String> {
+    if addon_name.is_empty() || addon_name.contains('/') || addon_name.contains('\\') || addon_name == "." || addon_name == ".." {
+        return Err("Nieprawidłowa nazwa dodatku".into());
+    }
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    let mut profile_dir = None;
+    for entry in fs::read_dir(&base).map_err(|e| format!("Nie można odczytać instalacji: {e}"))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { profile_dir = Some(path); break; }
+            }
+        }
+    }
+    let profile_dir = profile_dir.ok_or("Nie znaleziono wybranej instalacji")?;
+    for folder in ["mods", "shaderpacks", "resourcepacks"] {
+        let candidate = profile_dir.join(folder).join(&addon_name);
+        if candidate.is_file() {
+            fs::remove_file(&candidate).map_err(|e| format!("Nie udało się usunąć dodatku: {e}"))?;
+            return Ok(format!("Usunięto dodatek: {addon_name}"));
+        }
+    }
+    Err("Nie znaleziono takiego dodatku w wybranej instalacji".into())
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
@@ -438,6 +508,8 @@ pub fn run() {
             detect_java,
             launch_profile,
             import_addon,
+            get_profile_addons,
+            remove_profile_addon,
             get_instances_dir,
             get_installed_profiles,
             get_minecraft_versions,
