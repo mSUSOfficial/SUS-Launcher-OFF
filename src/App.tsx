@@ -7,6 +7,7 @@ import {
 
 type Page = "home" | "instances" | "mods" | "appearance" | "settings";
 type Instance = { id: number; name: string; version: string; loader: string; mods: number };
+type MinecraftVersion = { id: string; kind: string; release_time: string };
 
 const defaults: Instance[] = [
   { id: 1, name: "Vanilla 1.21.1", version: "1.21.1", loader: "Vanilla", mods: 0 },
@@ -19,6 +20,10 @@ export default function App() {
   const [instances, setInstances] = useState(defaults);
   const [appInfo, setAppInfo] = useState("SUS Launcher • wersja 0.1.0");
   const [directory, setDirectory] = useState("Ładowanie...");
+  const [minecraftVersions, setMinecraftVersions] = useState<MinecraftVersion[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [versionsError, setVersionsError] = useState("");
+  const [versionSearch, setVersionSearch] = useState("");
 
   useEffect(() => {
     document.documentElement.style.setProperty("--accent", accent);
@@ -32,6 +37,21 @@ export default function App() {
       .then(setDirectory)
       .catch(() => setDirectory("Dostępne po uruchomieniu aplikacji Tauri"));
   }, []);
+
+  const loadMinecraftVersions = async () => {
+    setVersionsLoading(true);
+    setVersionsError("");
+    try {
+      const versions = await invoke<MinecraftVersion[]>("get_minecraft_versions");
+      setMinecraftVersions(versions);
+    } catch (error) {
+      setVersionsError(String(error));
+    } finally {
+      setVersionsLoading(false);
+    }
+  };
+
+  useEffect(() => { loadMinecraftVersions(); }, []);
 
   const addInstance = () => {
     const next = instances.length + 1;
@@ -77,7 +97,7 @@ export default function App() {
         <div className="info-strip"><div className="info-icon"><HardDrive size={19}/></div><div><b>Twoje instalacje będą oddzielone</b><p>Każdy profil otrzyma własne mody, shadery, resource packi i ustawienia.</p></div></div>
       </section>}
 
-      {page === "instances" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">BIBLIOTEKA GRY</div><h1>Instalacje</h1><p>Zarządzaj osobnymi profilami Minecrafta.</p></div><button className="primary-button" onClick={addInstance}><Plus size={17}/> Nowa instalacja</button></div><div className="instance-list">{instances.map(instance => <InstanceCard key={instance.id} instance={instance} onClick={() => undefined}/>)}</div><div className="notice"><Wrench size={18}/><span>To wstępny interfejs. Kreator wersji, loaderów i pobieranie plików dodamy w kolejnych etapach.</span></div></section>}
+      {page === "instances" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">BIBLIOTEKA GRY</div><h1>Instalacje</h1><p>Zarządzaj osobnymi profilami Minecrafta.</p></div><button className="primary-button" onClick={addInstance}><Plus size={17}/> Nowa instalacja</button></div><div className="instance-list">{instances.map(instance => <InstanceCard key={instance.id} instance={instance} onClick={() => undefined}/>)}</div><div className="notice"><Wrench size={18}/><span>Lista wersji pobierana jest bezpośrednio z oficjalnego manifestu Mojang. Samo instalowanie gry będzie kolejnym etapem.</span></div><div className="settings-card" style={{marginTop:24}}><div className="section-heading"><div><h2>Oficjalne wersje Minecrafta</h2><p>Wersje release i snapshot z serwerów Mojang.</p></div><button className="text-button" onClick={loadMinecraftVersions}>Odśwież ↻</button></div><input value={versionSearch} onChange={e=>setVersionSearch(e.target.value)} placeholder="Szukaj wersji, np. 1.20.1" style={{width:"100%",padding:12,margin:"12px 0",borderRadius:8,border:"1px solid var(--border, #333)",background:"var(--panel, #171717)",color:"inherit"}}/>{versionsLoading && <p>Pobieranie listy wersji...</p>}{versionsError && <p style={{color:"#e34b55"}}>{versionsError}</p>}{!versionsLoading && !versionsError && <div style={{maxHeight:360,overflowY:"auto",display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(150px,1fr))",gap:8}}>{minecraftVersions.filter(v=>v.id.toLowerCase().includes(versionSearch.toLowerCase())).map(v=><div key={v.id} style={{padding:10,border:"1px solid var(--border, #333)",borderRadius:8,display:"flex",justifyContent:"space-between",gap:8}}><b>{v.id}</b><small>{v.kind==="release"?"Release":v.kind==="snapshot"?"Snapshot":v.kind}</small></div>)}</div>}</div></section>}
 
       {page === "mods" && <section className="content"><div className="page-heading"><div><div className="eyebrow muted">ZAWARTOŚĆ GRY</div><h1>Mody i dodatki</h1><p>Docelowo tutaj wybierzesz instalację i zarządzisz jej zawartością.</p></div></div><div className="feature-grid">{[["Mody","Instaluj i aktualizuj mody","package"],["Shadery","Zarządzaj shaderpackami","sparkles"],["Resource packi","Dodawaj paczki tekstur","image"]].map(([title,desc])=><div className="feature-card" key={title}><div className="feature-icon"><Blocks size={22}/></div><h3>{title}</h3><p>{desc}</p><span className="coming">W PLANIE</span></div>)}</div></section>}
 
