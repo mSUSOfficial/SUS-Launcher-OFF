@@ -60,7 +60,7 @@ jobs:
           $fs.Close()
 
       - name: Build
-        run: npm run tauri -- build
+        run: npm run tauri -- build --bundles nsis
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
