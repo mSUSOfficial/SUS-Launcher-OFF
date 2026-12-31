@@ -21,3 +21,5 @@ reqwest = { version = "0.12", features = ["json"] }
 
 zip = { version = "2", default-features = false, features = ["deflate"] }
 md5 = "0.7"
+
+md-5 = "0.10"
