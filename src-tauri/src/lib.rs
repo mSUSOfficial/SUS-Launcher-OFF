@@ -47,6 +47,18 @@ fn save_accounts(accounts: &[MinecraftAccount]) -> Result<(), String> {
 #[tauri::command]
 fn get_minecraft_accounts() -> Result<Vec<MinecraftAccount>, String> { read_accounts() }
 
+#[tauri::command]
+fn open_verification_url(url: String) -> Result<(), String> {
+    if url != "https://microsoft.com/devicelogin" && url != "https://www.microsoft.com/devicelogin" && url != "https://login.live.com/oauth20_authorize.srf" {
+        return Err("Nieprawidłowy adres strony logowania Microsoft.".into());
+    }
+    Command::new("cmd")
+        .args(["/C", "start", "", &url])
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Nie można uruchomić przeglądarki: {e}"))
+}
+
 struct MinecraftSession { username: String, uuid: String, access_token: String }
 
 async fn refresh_minecraft_session(account_id: &str) -> Result<MinecraftSession, String> {
@@ -1060,6 +1072,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             get_minecraft_accounts,
+            open_verification_url,
             begin_microsoft_login,
             finish_microsoft_login,
             remove_minecraft_account,
