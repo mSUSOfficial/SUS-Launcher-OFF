@@ -679,11 +679,7 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
     let asset_index = metadata.pointer("/assetIndex/id").and_then(|v| v.as_str()).unwrap_or(&profile.version);
     let uuid = offline_uuid(nick);
     let mut command = Command::new(java);
-    command.current_dir(&profile_dir)
-        .arg("-Xmx2G")
-        .arg(format!("-Djava.library.path={}", profile_dir.join("natives").display()))
-        .arg("-cp").arg(cp)
-        .arg(main_class);
+    command.current_dir(&profile_dir);
 
     let substitutions = [
         ("${auth_player_name}", nick.to_string()),
@@ -701,7 +697,34 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
         ("${resolution_width}", "854".to_string()),
         ("${resolution_height}", "480".to_string()),
         ("${version_type}", "release".to_string()),
+        ("${natives_directory}", profile_dir.join("natives").to_string_lossy().to_string()),
+        ("${library_directory}", libraries_dir.to_string_lossy().to_string()),
+        ("${classpath}", cp.clone()),
+        ("${classpath_separator}", ";".to_string()),
+        ("${launcher_name}", "SUS Launcher".to_string()),
+        ("${launcher_version}", env!("CARGO_PKG_VERSION").to_string()),
     ];
+    if let Some(args) = metadata.pointer("/arguments/jvm").and_then(|v| v.as_array()) {
+        for arg in args {
+            if !launch_arg_allowed(arg) { continue; }
+            let values: Vec<String> = if let Some(s) = arg.as_str() {
+                vec![s.to_string()]
+            } else if let Some(arr) = arg.get("value").and_then(|v| v.as_array()) {
+                arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+            } else if let Some(s) = arg.get("value").and_then(|v| v.as_str()) {
+                vec![s.to_string()]
+            } else { Vec::new() };
+            for mut value in values {
+                for (key, replacement) in &substitutions { value = value.replace(key, replacement); }
+                command.arg(value);
+            }
+        }
+    }
+    command.arg("-Xmx2G")
+        .arg(format!("-Djava.library.path={}", profile_dir.join("natives").display()))
+        .arg("-cp").arg(cp)
+        .arg(main_class);
+
     if let Some(args) = metadata.pointer("/arguments/game").and_then(|v| v.as_array()) {
         for arg in args {
             if !launch_arg_allowed(arg) { continue; }
