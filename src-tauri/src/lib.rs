@@ -50,6 +50,56 @@ struct InstalledProfile {
     client_jar: String,
 }
 
+#[derive(Serialize)]
+struct JavaStatus {
+    found: bool,
+    executable: Option<String>,
+    source: Option<String>,
+    version: Option<String>,
+}
+
+#[tauri::command]
+fn detect_java() -> JavaStatus {
+    let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+    if let Some(home) = std::env::var_os("JAVA_HOME") {
+        candidates.push((PathBuf::from(home).join("bin").join("java.exe"), "JAVA_HOME".into()));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for entry in std::env::split_paths(&path) {
+            candidates.push((entry.join("java.exe"), "PATH".into()));
+        }
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let root = PathBuf::from(local).join("Programs");
+        for vendor in ["Eclipse Adoptium", "Microsoft", "Zulu"] {
+            let dir = root.join(vendor);
+            if let Ok(entries) = fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    candidates.push((entry.path().join("bin").join("java.exe"), vendor.into()));
+                }
+            }
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (path, source) in candidates {
+        if !seen.insert(path.clone()) || !path.is_file() { continue; }
+        if let Ok(output) = Command::new(&path).arg("-version").output() {
+            if output.status.success() {
+                let text = String::from_utf8_lossy(&output.stderr);
+                let text = if text.trim().is_empty() { String::from_utf8_lossy(&output.stdout) } else { text };
+                let version = text.lines().next().unwrap_or("").trim().to_string();
+                return JavaStatus {
+                    found: true,
+                    executable: Some(path.to_string_lossy().to_string()),
+                    source: Some(source),
+                    version: if version.is_empty() { None } else { Some(version) },
+                };
+            }
+        }
+    }
+    JavaStatus { found: false, executable: None, source: None, version: None }
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
