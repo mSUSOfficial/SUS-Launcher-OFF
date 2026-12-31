@@ -602,7 +602,10 @@ fn offline_uuid(name: &str) -> String {
     use md5::{Digest, Md5};
     let mut hasher = Md5::new();
     hasher.update(format!("OfflinePlayer:{name}").as_bytes());
-    let bytes = hasher.finalize();
+    let mut bytes: [u8; 16] = hasher.finalize().into();
+    // Java's offline UUID uses nameUUIDFromBytes: UUID v3 with RFC 4122 variant.
+    bytes[6] = (bytes[6] & 0x0f) | 0x30;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let mut hex = String::new();
     for b in bytes { hex.push_str(&format!("{b:02x}")); }
     format!("{}-{}-{}-{}-{}",
@@ -678,9 +681,14 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
         ("${assets_index_name}", asset_index.to_string()),
         ("${auth_uuid}", uuid),
         ("${auth_access_token}", "0".to_string()),
+        ("${auth_session}", "0".to_string()),
+        ("${clientid}", "0".to_string()),
+        ("${auth_xuid}", "0".to_string()),
         ("${user_type}", "legacy".to_string()),
-        ("${version_type}", "release".to_string()),
         ("${user_properties}", "{}".to_string()),
+        ("${resolution_width}", "854".to_string()),
+        ("${resolution_height}", "480".to_string()),
+        ("${version_type}", "release".to_string()),
     ];
     if let Some(args) = metadata.pointer("/arguments/game").and_then(|v| v.as_array()) {
         for arg in args {
