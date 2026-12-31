@@ -620,10 +620,8 @@ fn launch_arg_allowed(value: &serde_json::Value) -> bool {
         let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("disallow");
         let os_name = rule.pointer("/os/name").and_then(|v| v.as_str());
         let os_arch = rule.pointer("/os/arch").and_then(|v| v.as_str());
-        let os_version = rule.pointer("/os/version").and_then(|v| v.as_str());
         let os_ok = os_name.map(|v| v == "windows").unwrap_or(true)
-            && os_arch.map(|v| v == "x86_64" || v == "amd64" || v == "x86").unwrap_or(true)
-            && os_version.map(|v| std::env::consts::OS == "windows" && regexless_version_match(v)).unwrap_or(true);
+            && os_arch.map(|v| v == "x86_64" || v == "amd64" || v == "x86").unwrap_or(true);
         let features_ok = rule.get("features").and_then(|v| v.as_object()).map(|features| {
             features.iter().all(|(key, expected)| {
                 let actual = match key.as_str() {
