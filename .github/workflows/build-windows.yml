@@ -1,11 +1,10 @@
-
-name: Build SUS Launcher for Windows
+name: Build SUS Client for Windows
 
 on:
   workflow_dispatch:
   push:
     branches:
-      - main
+      - sus-client-rebuild
 
 permissions:
   contents: read
@@ -16,18 +15,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-
       - name: Install dependencies
         run: npm install
-
       - name: Generate Windows icon
         shell: pwsh
         run: |
@@ -35,7 +30,7 @@ jobs:
           New-Item -ItemType Directory -Force src-tauri/icons | Out-Null
           $bmp = [System.Drawing.Bitmap]::new(256,256)
           $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.Clear([System.Drawing.Color]::FromArgb(20,20,27))
+          $g.Clear([System.Drawing.Color]::FromArgb(20,12,16))
           $g.Dispose()
           $ms = [System.IO.MemoryStream]::new()
           $bmp.Save($ms,[System.Drawing.Imaging.ImageFormat]::Png)
@@ -58,13 +53,11 @@ jobs:
           $bw.Write($png)
           $bw.Close()
           $fs.Close()
-
-      - name: Build
+      - name: Build installer
         run: npm run tauri -- build --bundles nsis
-
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: SUS-Launcher-Windows
+          name: SUS-Client-Windows
           path: src-tauri/target/release/bundle/nsis/*.exe
           if-no-files-found: error
