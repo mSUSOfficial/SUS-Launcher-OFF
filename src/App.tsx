@@ -9,10 +9,7 @@ type Page = "home" | "instances" | "mods" | "appearance" | "settings";
 type Instance = { id: number; name: string; version: string; loader: string; mods: number };
 type MinecraftVersion = { id: string; kind: string; release_time: string };
 
-const defaults: Instance[] = [
-  { id: 1, name: "Vanilla 1.21.1", version: "1.21.1", loader: "Vanilla", mods: 0 },
-  { id: 2, name: "Survival modded", version: "1.20.1", loader: "Forge", mods: 34 }
-];
+const defaults: Instance[] = [];
 
 export default function App() {
   const [page, setPage] = useState<Page>("home");
@@ -41,6 +38,21 @@ export default function App() {
       .catch(() => setDirectory("Dostępne po uruchomieniu aplikacji Tauri"));
   }, []);
 
+  const loadInstalledProfiles = async () => {
+    try {
+      const profiles = await invoke<{name:string;version:string;loader:string}[]>("get_installed_profiles");
+      setInstances(profiles.map((profile, index) => ({
+        id: index + 1,
+        name: profile.name,
+        version: profile.version,
+        loader: profile.loader,
+        mods: 0
+      })));
+    } catch {
+      // The launcher remains usable if profile discovery fails.
+    }
+  };
+
   const loadMinecraftVersions = async () => {
     setVersionsLoading(true);
     setVersionsError("");
@@ -54,7 +66,10 @@ export default function App() {
     }
   };
 
-  useEffect(() => { loadMinecraftVersions(); }, []);
+  useEffect(() => {
+    loadMinecraftVersions();
+    loadInstalledProfiles();
+  }, []);
 
   const installVersion = async (versionId: string) => {
     setInstallingVersion(versionId);
@@ -65,6 +80,7 @@ export default function App() {
         profileName: profileName.trim()
       });
       setInstallMessage(result);
+      await loadInstalledProfiles();
     } catch (error) {
       setInstallMessage(String(error));
     } finally {
