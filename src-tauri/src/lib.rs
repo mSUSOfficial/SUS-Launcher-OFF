@@ -238,6 +238,90 @@ fn delete_profile(profile_name: String) -> Result<String, String> {
     Ok(format!("Usunięto instalację „{}”.", profile_name))
 }
 
+
+#[derive(Serialize)]
+struct ForgeVersion {
+    version: String,
+    recommended: bool,
+}
+
+#[tauri::command]
+async fn get_forge_versions(minecraft_version: String) -> Result<Vec<ForgeVersion>, String> {
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build()
+        .map_err(|e| e.to_string())?;
+    let promotions: serde_json::Value = client
+        .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+        .send().await.map_err(|e| format!("Nie udało się pobrać wersji Forge: {e}"))?
+        .error_for_status().map_err(|e| format!("Serwer Forge zwrócił błąd: {e}"))?
+        .json().await.map_err(|e| format!("Nieprawidłowa lista Forge: {e}"))?;
+    let promos = promotions.get("promos").and_then(|v| v.as_object())
+        .ok_or("Brak listy wydań Forge")?;
+    let prefix = format!("{minecraft_version}-");
+    let mut versions: Vec<ForgeVersion> = promos.iter().filter_map(|(key, value)| {
+        let version = key.strip_prefix(&prefix)?;
+        if !(key.ends_with("-recommended") || key.ends_with("-latest")) { return None; }
+        Some(ForgeVersion {
+            version: value.as_str()?.to_string(),
+            recommended: key.ends_with("-recommended"),
+        })
+    }).collect();
+    versions.sort_by(|a,b| b.recommended.cmp(&a.recommended).then_with(|| b.version.cmp(&a.version)));
+    versions.dedup_by(|a,b| a.version == b.version);
+    Ok(versions)
+}
+
+#[tauri::command]
+async fn install_forge(profile_name: String, forge_version: String) -> Result<String, String> {
+    let base = dirs_path().ok_or("Nie można znaleźć katalogu danych użytkownika")?
+        .join("SUS Launcher").join("instances");
+    let mut profile_path = None;
+    for entry in fs::read_dir(&base).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if let Ok(bytes) = fs::read(path.join("profile.json")) {
+            if let Ok(profile) = serde_json::from_slice::<InstalledProfile>(&bytes) {
+                if profile.name == profile_name { profile_path = Some(path); break; }
+            }
+        }
+    }
+    let profile_path = profile_path.ok_or("Nie znaleziono instalacji")?;
+    let bytes = fs::read(profile_path.join("profile.json")).map_err(|e| e.to_string())?;
+    let mut profile: InstalledProfile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let mc_version = profile.version.clone();
+    if mc_version.contains("-forge-") || profile.loader != "Vanilla" {
+        return Err("Forge można dodać do profilu Vanilla. Utwórz nową instalację Vanilla dla tej wersji.".into());
+    }
+    if forge_version.is_empty() || !forge_version.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return Err("Nieprawidłowy numer wersji Forge".into());
+    }
+    let java = detect_java();
+    let java_exe = java.executable.ok_or("Nie znaleziono Javy. Forge wymaga zainstalowanej Javy.")?;
+    let installer_name = format!("forge-{mc_version}-{forge_version}-installer.jar");
+    let installer_path = profile_path.join(&installer_name);
+    let url = format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{mc_version}-{forge_version}/{installer_name}");
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
+    download_to(&client, &url, &installer_path).await.map_err(|e| format!("Nie udało się pobrać instalatora Forge: {e}"))?;
+    let output = Command::new(&java_exe).arg("-jar").arg(&installer_path)
+        .arg("--installClient").arg(&profile_path).current_dir(&profile_path)
+        .output().map_err(|e| format!("Nie udało się uruchomić instalatora Forge: {e}"))?;
+    let _ = fs::remove_file(&installer_path);
+    if !output.status.success() {
+        let details = String::from_utf8_lossy(&output.stderr);
+        let tail: String = details.chars().rev().take(1200).collect::<String>().chars().rev().collect();
+        return Err(format!("Instalator Forge zakończył się błędem. {tail}"));
+    }
+    let forge_id = format!("{mc_version}-forge-{forge_version}");
+    let forge_json = profile_path.join("versions").join(&forge_id).join(format!("{forge_id}.json"));
+    if !forge_json.is_file() {
+        return Err("Instalator zakończył się bez utworzenia profilu Forge. Sprawdź log instalatora.".into());
+    }
+    profile.version = forge_id.clone();
+    profile.loader = "Forge".into();
+    let updated = serde_json::to_vec_pretty(&profile).map_err(|e| e.to_string())?;
+    fs::write(profile_path.join("profile.json"), updated).map_err(|e| e.to_string())?;
+    Ok(format!("Zainstalowano Forge {forge_version} dla Minecraft {mc_version}. Profil: {forge_id}"))
+}
+
 #[tauri::command]
 fn get_app_info() -> AppInfo {
     AppInfo {
@@ -533,6 +617,8 @@ pub fn run() {
             get_profile_addons,
             remove_profile_addon,
             delete_profile,
+            get_forge_versions,
+            install_forge,
             get_instances_dir,
             get_installed_profiles,
             get_minecraft_versions,
