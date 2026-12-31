@@ -871,11 +871,19 @@ fn regexless_version_match(pattern: &str) -> bool {
     pattern.trim_start_matches('^').split('
 
 #[tauri::command]
-fn launch_profile(profile_name: String, player_name: String) -> Result<String, String> {
-    let nick = player_name.trim();
-    if nick.is_empty() || nick.len() > 16 || !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-        return Err("Nick musi mieć 1–16 znaków i zawierać tylko litery, cyfry lub _.".into());
-    }
+async fn launch_profile(profile_name: String, player_name: String, account_id: Option<String>) -> Result<String, String> {
+    let (nick, uuid, access_token, user_type) = if let Some(id) = account_id {
+        let account = read_accounts()?.into_iter().find(|a| a.id == id)
+            .ok_or("Wybrane konto nie znajduje się na liście kont launchera.")?;
+        let session = refresh_minecraft_session(&account.id).await?;
+        (session.username, session.uuid, session.access_token, "msa".to_string())
+    } else {
+        let nick = player_name.trim();
+        if nick.is_empty() || nick.len() > 16 || !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err("Nick offline musi mieć 1–16 znaków i zawierać tylko litery, cyfry lub _.".into());
+        }
+        (nick.to_string(), offline_uuid(nick), "0".to_string(), "legacy".to_string())
+    };
     let profile_dir = find_profile_dir(&profile_name)?;
     let bytes = fs::read(profile_dir.join("profile.json")).map_err(|e| e.to_string())?;
     let profile: InstalledProfile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -944,22 +952,21 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
     let cp = classpath.join(";");
     let assets_root = profile_dir.join("assets");
     let asset_index = metadata.pointer("/assetIndex/id").and_then(|v| v.as_str()).unwrap_or(&profile.version);
-    let uuid = offline_uuid(nick);
     let mut command = Command::new(java);
     command.current_dir(&profile_dir);
 
     let substitutions = [
-        ("${auth_player_name}", nick.to_string()),
+        ("${auth_player_name}", nick.clone()),
         ("${version_name}", profile.version.clone()),
         ("${game_directory}", profile_dir.to_string_lossy().to_string()),
         ("${assets_root}", assets_root.to_string_lossy().to_string()),
         ("${assets_index_name}", asset_index.to_string()),
         ("${auth_uuid}", uuid),
-        ("${auth_access_token}", "0".to_string()),
+        ("${auth_access_token}", access_token),
         ("${auth_session}", "0".to_string()),
         ("${clientid}", "0".to_string()),
         ("${auth_xuid}", "0".to_string()),
-        ("${user_type}", "legacy".to_string()),
+        ("${user_type}", user_type),
         ("${user_properties}", "{}".to_string()),
         ("${resolution_width}", "854".to_string()),
         ("${resolution_height}", "480".to_string()),
@@ -1019,7 +1026,7 @@ fn launch_profile(profile_name: String, player_name: String) -> Result<String, S
         return Err("Nieobsługiwany format argumentów tej wersji Minecrafta.".into());
     }
     let child = command.spawn().map_err(|e| format!("Nie udało się uruchomić Minecrafta: {e}"))?;
-    Ok(format!("Uruchomiono Minecraft {} jako {} (tryb offline, PID {}). Logowanie Microsoft nie jest jeszcze dostępne.", profile.version, nick, child.id()))
+    Ok(format!("Uruchomiono Minecraft {} jako {} (PID {}).", profile.version, nick, child.id()))
 }
 
 fn safe_component(value: &str) -> Option<String> {
