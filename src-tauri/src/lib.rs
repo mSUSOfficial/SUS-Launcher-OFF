@@ -1078,8 +1078,3 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("Błąd podczas uruchamiania SUS Launcher");
 }
-).next().map(|p| {
-        let prefix = p.trim_end_matches(".*").trim_end_matches(".*");
-        prefix.is_empty() || std::env::var("OS").map(|v| v.starts_with(prefix)).unwrap_or(false)
-    }).unwrap_or(false)
-}
