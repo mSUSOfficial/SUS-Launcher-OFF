@@ -27,6 +27,22 @@ jobs:
       - name: Install dependencies
         run: npm install
 
+      - name: Generate Windows icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force src-tauri/icons
+          $bmp = New-Object System.Drawing.Bitmap 256,256
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.Clear([System.Drawing.Color]::FromArgb(20,20,27))
+          $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+          $stream = [System.IO.File]::Create("src-tauri/icons/icon.ico")
+          $icon.Save($stream)
+          $stream.Close()
+          $icon.Dispose()
+          $g.Dispose()
+          $bmp.Dispose()
+      
       - name: Build
         run: npm run tauri -- build
 
