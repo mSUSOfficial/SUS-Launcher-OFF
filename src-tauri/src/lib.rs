@@ -613,19 +613,172 @@ fn offline_uuid(name: &str) -> String {
 }
 
 fn launch_arg_allowed(value: &serde_json::Value) -> bool {
-    if let Some(text) = value.as_str() { return !text.is_empty(); }
-    let rules = match value.get("rules").and_then(|v| v.as_array()) {
-        Some(rules) => rules,
-        None => return true,
-    };
+    if value.is_string() { return true; }
+    let Some(rules) = value.get("rules").and_then(|v| v.as_array()) else { return true };
     let mut allowed = false;
     for rule in rules {
         let action = rule.get("action").and_then(|v| v.as_str()).unwrap_or("disallow");
-        let os = rule.pointer("/os/name").and_then(|v| v.as_str());
-        let os_ok = os.map(|v| v == "windows").unwrap_or(true);
-        if os_ok { allowed = action == "allow"; }
+        let os_name = rule.pointer("/os/name").and_then(|v| v.as_str());
+        let os_arch = rule.pointer("/os/arch").and_then(|v| v.as_str());
+        let os_version = rule.pointer("/os/version").and_then(|v| v.as_str());
+        let os_ok = os_name.map(|v| v == "windows").unwrap_or(true)
+            && os_arch.map(|v| v == "x86_64" || v == "amd64" || v == "x86").unwrap_or(true)
+            && os_version.map(|v| std::env::consts::OS == "windows" && regexless_version_match(v)).unwrap_or(true);
+        let features_ok = rule.get("features").and_then(|v| v.as_object()).map(|features| {
+            features.iter().all(|(key, expected)| {
+                let actual = match key.as_str() {
+                    "is_demo_user" | "has_custom_resolution" | "has_quick_plays_support" | "is_quick_play_singleplayer" | "is_quick_play_multiplayer" | "is_quick_play_realms" => Some(false),
+                    _ => None,
+                };
+                actual.map(|v| expected.as_bool() == Some(v)).unwrap_or(false)
+            })
+        }).unwrap_or(true);
+        if os_ok && features_ok { allowed = action == "allow"; }
     }
     allowed
+}
+
+fn regexless_version_match(pattern: &str) -> bool {
+    // Mojang currently uses simple version-prefix expressions for Windows rules.
+    pattern.trim_start_matches('^').split('
+
+#[tauri::command]
+fn launch_profile(profile_name: String, player_name: String) -> Result<String, String> {
+    let nick = player_name.trim();
+    if nick.is_empty() || nick.len() > 16 || !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err("Nick musi mieć 1–16 znaków i zawierać tylko litery, cyfry lub _.".into());
+    }
+    let profile_dir = find_profile_dir(&profile_name)?;
+    let bytes = fs::read(profile_dir.join("profile.json")).map_err(|e| e.to_string())?;
+    let profile: InstalledProfile = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if profile.loader != "Vanilla" {
+        return Err("Uruchamianie profili Forge nie jest jeszcze obsługiwane. Najpierw uruchamiamy stabilnie Vanilla.".into());
+    }
+    let version_dir = profile_dir.join("versions").join(&profile.version);
+    let metadata_path = version_dir.join(format!("{}.json", profile.version));
+    let metadata_bytes = fs::read(&metadata_path).map_err(|_| "Brakuje metadanych wersji. Usuń profil i zainstaluj go ponownie.".to_string())?;
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata_bytes).map_err(|e| format!("Nieprawidłowe metadane Minecrafta: {e}"))?;
+    let java = detect_java().executable.ok_or("Nie wykryto Javy. Zainstaluj odpowiednią wersję Javy i spróbuj ponownie.")?;
+    let main_class = metadata.get("mainClass").and_then(|v| v.as_str()).ok_or("Metadane nie zawierają mainClass")?;
+    let libraries_dir = profile_dir.join("libraries");
+    let mut classpath = Vec::new();
+    if let Some(libraries) = metadata.get("libraries").and_then(|v| v.as_array()) {
+        for lib in libraries {
+            if !library_allowed_on_windows(lib) { continue; }
+            if let Some(path) = lib.pointer("/downloads/artifact/path").and_then(|v| v.as_str()) {
+                if !path.split('/').any(|p| p == "..") {
+                    let full = libraries_dir.join(path);
+                    if full.is_file() { classpath.push(full.to_string_lossy().to_string()); }
+                }
+            }
+        }
+    }
+    let client_jar = PathBuf::from(&profile.client_jar);
+    if !client_jar.is_file() { return Err("Brakuje pliku klienta Minecrafta.".into()); }
+    classpath.push(client_jar.to_string_lossy().to_string());
+    let cp = classpath.join(";");
+    let assets_root = profile_dir.join("assets");
+    let asset_index = metadata.pointer("/assetIndex/id").and_then(|v| v.as_str()).unwrap_or(&profile.version);
+    let uuid = offline_uuid(nick);
+    let mut command = Command::new(java);
+    command.current_dir(&profile_dir)
+        .arg("-Xmx2G")
+        .arg(format!("-Djava.library.path={}", profile_dir.join("natives").display()))
+        .arg("-cp").arg(cp)
+        .arg(main_class);
+
+    let substitutions = [
+        ("${auth_player_name}", nick.to_string()),
+        ("${version_name}", profile.version.clone()),
+        ("${game_directory}", profile_dir.to_string_lossy().to_string()),
+        ("${assets_root}", assets_root.to_string_lossy().to_string()),
+        ("${assets_index_name}", asset_index.to_string()),
+        ("${auth_uuid}", uuid),
+        ("${auth_access_token}", "0".to_string()),
+        ("${auth_session}", "0".to_string()),
+        ("${clientid}", "0".to_string()),
+        ("${auth_xuid}", "0".to_string()),
+        ("${user_type}", "legacy".to_string()),
+        ("${user_properties}", "{}".to_string()),
+        ("${resolution_width}", "854".to_string()),
+        ("${resolution_height}", "480".to_string()),
+        ("${version_type}", "release".to_string()),
+    ];
+    if let Some(args) = metadata.pointer("/arguments/game").and_then(|v| v.as_array()) {
+        for arg in args {
+            if !launch_arg_allowed(arg) { continue; }
+            let values: Vec<String> = if let Some(s) = arg.as_str() {
+                vec![s.to_string()]
+            } else if let Some(arr) = arg.get("value").and_then(|v| v.as_array()) {
+                arr.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()
+            } else if let Some(s) = arg.get("value").and_then(|v| v.as_str()) {
+                vec![s.to_string()]
+            } else { Vec::new() };
+            for mut value in values {
+                for (key, replacement) in &substitutions { value = value.replace(key, replacement); }
+                command.arg(value);
+            }
+        }
+    } else if let Some(args) = metadata.get("minecraftArguments").and_then(|v| v.as_str()) {
+        for mut value in args.split_whitespace().map(str::to_string) {
+            for (key, replacement) in &substitutions { value = value.replace(key, replacement); }
+            command.arg(value);
+        }
+    } else {
+        return Err("Nieobsługiwany format argumentów tej wersji Minecrafta.".into());
+    }
+    let child = command.spawn().map_err(|e| format!("Nie udało się uruchomić Minecrafta: {e}"))?;
+    Ok(format!("Uruchomiono Minecraft {} jako {} (tryb offline, PID {}). Logowanie Microsoft nie jest jeszcze dostępne.", profile.version, nick, child.id()))
+}
+
+fn safe_component(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return None;
+    }
+    let cleaned: String = trimmed.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '.')
+        .collect();
+    if cleaned.is_empty() { None } else { Some(cleaned) }
+}
+
+fn chrono_free_timestamp() -> String {
+    // ISO-like timestamp without an extra date/time dependency.
+    format!("unix-{}", std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs())
+}
+
+fn dirs_path() -> Option<PathBuf> {
+    std::env::var_os("APPDATA").map(PathBuf::from)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            get_app_info,
+            detect_java,
+            launch_profile,
+            import_addon,
+            get_profile_addons,
+            remove_profile_addon,
+            delete_profile,
+            get_forge_versions,
+            install_forge,
+            get_instances_dir,
+            get_installed_profiles,
+            get_minecraft_versions,
+            install_vanilla_profile
+        ])
+        .run(tauri::generate_context!())
+        .expect("Błąd podczas uruchamiania SUS Launcher");
+}
+).next().map(|p| {
+        let prefix = p.trim_end_matches(".*").trim_end_matches(".*");
+        prefix.is_empty() || std::env::var("OS").map(|v| v.starts_with(prefix)).unwrap_or(false)
+    }).unwrap_or(false)
 }
 
 #[tauri::command]
