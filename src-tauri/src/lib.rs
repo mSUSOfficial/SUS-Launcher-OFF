@@ -46,6 +46,63 @@ fn save_accounts(accounts: &[MinecraftAccount]) -> Result<(), String> {
 #[tauri::command]
 fn get_minecraft_accounts() -> Result<Vec<MinecraftAccount>, String> { read_accounts() }
 
+struct MinecraftSession { username: String, uuid: String, access_token: String }
+
+async fn refresh_minecraft_session(account_id: &str) -> Result<MinecraftSession, String> {
+    let entry = keyring::Entry::new("SUS Launcher Microsoft", account_id)
+        .map_err(|e| format!("Nie można odczytać bezpiecznej sesji konta: {e}"))?;
+    let refresh_token = entry.get_password()
+        .map_err(|_| "Sesja Microsoft wygasła lub nie istnieje. Zaloguj konto ponownie.".to_string())?;
+    let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
+    let token_response = client.post(MICROSOFT_TOKEN_URL).form(&[
+        ("client_id", MICROSOFT_CLIENT_ID),
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh_token.as_str()),
+        ("scope", "XboxLive.signin offline_access"),
+    ]).send().await.map_err(|e| format!("Odświeżanie konta Microsoft nie powiodło się: {e}"))?;
+    let token_status = token_response.status();
+    let token: serde_json::Value = token_response.json().await.map_err(|e| e.to_string())?;
+    if !token_status.is_success() {
+        return Err("Nie można odświeżyć sesji Microsoft. Usuń konto i zaloguj je ponownie.".into());
+    }
+    let microsoft_access = token["access_token"].as_str().ok_or("Brak tokenu Microsoft")?;
+    if let Some(rotated) = token["refresh_token"].as_str() { let _ = entry.set_password(rotated); }
+
+    let xbl_body = serde_json::json!({
+        "Properties": { "AuthMethod": "RPS", "SiteName": "user.auth.xboxlive.com", "RpsTicket": format!("d={microsoft_access}") },
+        "RelyingParty": "http://auth.xboxlive.com", "TokenType": "JWT"
+    });
+    let xbl: serde_json::Value = client.post("https://user.auth.xboxlive.com/user/authenticate")
+        .json(&xbl_body).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| format!("Xbox Live: {e}"))?.json().await.map_err(|e| e.to_string())?;
+    let xbl_token = xbl["Token"].as_str().ok_or("Brak tokenu Xbox Live")?;
+    let user_hash = xbl.pointer("/DisplayClaims/xui/0/uhs").and_then(|v| v.as_str()).ok_or("Brak identyfikatora Xbox")?;
+    let xsts_body = serde_json::json!({
+        "Properties": { "SandboxId": "RETAIL", "UserTokens": [xbl_token] },
+        "RelyingParty": "rp://api.minecraftservices.com/", "TokenType": "JWT"
+    });
+    let xsts_response = client.post("https://xsts.auth.xboxlive.com/xsts/authorize").json(&xsts_body)
+        .send().await.map_err(|e| e.to_string())?;
+    let xsts_status = xsts_response.status();
+    let xsts: serde_json::Value = xsts_response.json().await.map_err(|e| e.to_string())?;
+    if !xsts_status.is_success() { return Err(format!("Xbox XSTS odrzucił konto (kod {}).", xsts["XErr"].as_u64().unwrap_or(0))); }
+    let xsts_token = xsts["Token"].as_str().ok_or("Brak tokenu XSTS")?;
+    let mc_body = serde_json::json!({ "identityToken": format!("XBL3.0 x={user_hash};{xsts_token}") });
+    let mc: serde_json::Value = client.post("https://api.minecraftservices.com/authentication/login_with_xbox")
+        .json(&mc_body).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|e| format!("Minecraft auth: {e}"))?.json().await.map_err(|e| e.to_string())?;
+    let access_token = mc["access_token"].as_str().ok_or("Brak tokenu Minecraft")?.to_string();
+    let profile: serde_json::Value = client.get("https://api.minecraftservices.com/minecraft/profile")
+        .bearer_auth(&access_token).send().await.map_err(|e| e.to_string())?
+        .error_for_status().map_err(|_| "Konto nie ma profilu Minecraft Java Edition.".to_string())?
+        .json().await.map_err(|e| e.to_string())?;
+    Ok(MinecraftSession {
+        username: profile["name"].as_str().ok_or("Brak nazwy gracza")?.to_string(),
+        uuid: profile["id"].as_str().ok_or("Brak UUID gracza")?.to_string(),
+        access_token,
+    })
+}
+
 #[tauri::command]
 async fn begin_microsoft_login() -> Result<DeviceLogin, String> {
     let client = reqwest::Client::builder().user_agent("SUS-Launcher/0.1.0").build().map_err(|e| e.to_string())?;
