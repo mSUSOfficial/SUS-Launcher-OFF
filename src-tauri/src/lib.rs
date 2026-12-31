@@ -110,8 +110,9 @@ async fn finish_microsoft_login(device_code: String, interval: u64, expires_in: 
     });
     let xsts_response = client.post("https://xsts.auth.xboxlive.com/xsts/authorize")
         .json(&xsts_body).send().await.map_err(|e| e.to_string())?;
+    let xsts_status = xsts_response.status();
     let xsts: serde_json::Value = xsts_response.json().await.map_err(|e| e.to_string())?;
-    if !xsts_response.status().is_success() {
+    if !xsts_status.is_success() {
         let code = xsts["XErr"].as_u64().unwrap_or(0);
         return Err(format!("Xbox nie zezwolił na logowanie (kod {code}). Sprawdź ustawienia konta Xbox i ograniczenia rodzinne."));
     }
@@ -125,7 +126,9 @@ async fn finish_microsoft_login(device_code: String, interval: u64, expires_in: 
         .bearer_auth(mc_token).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|_| "To konto Microsoft nie ma uprawnień do Minecraft: Java Edition.".to_string())?
         .json::<serde_json::Value>().await.map_err(|e| e.to_string())?;
-    let _ = ownership;
+    if ownership.get("items").and_then(|v| v.as_array()).map(|v| v.is_empty()).unwrap_or(true) {
+        return Err("To konto nie ma licencji Minecraft: Java Edition.".into());
+    }
     let profile: serde_json::Value = client.get("https://api.minecraftservices.com/minecraft/profile")
         .bearer_auth(mc_token).send().await.map_err(|e| e.to_string())?
         .error_for_status().map_err(|_| "Konto nie ma dostępnego profilu Minecraft Java Edition.".to_string())?
